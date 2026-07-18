@@ -20,7 +20,8 @@ from __future__ import annotations
 
 import ipaddress
 import re
-import typing
+from functools import lru_cache
+from typing import NamedTuple
 
 from .. import idna
 
@@ -47,7 +48,7 @@ QUERY_SAFE = "".join([chr(i) for i in range(0x20, 0x7F) if i not in (0x20, 0x22,
 # The path percent-encode set is the query percent-encode set
 # and U+003F (?), U+0060 (`), U+007B ({), and U+007D (}).
 PATH_SAFE = "".join(
-    [chr(i) for i in range(0x20, 0x7F) if i not in (0x20, 0x22, 0x23, 0x3C, 0x3E) + (0x3F, 0x60, 0x7B, 0x7D)]
+    [chr(i) for i in range(0x20, 0x7F) if i not in (0x20, 0x22, 0x23, 0x3C, 0x3E) + (0x3F, 0x60, 0x7B, 0x7D)]  # noqa: RUF005
 )
 
 # The userinfo percent-encode set is the path percent-encode set
@@ -58,7 +59,7 @@ USERNAME_SAFE = "".join(
         chr(i)
         for i in range(0x20, 0x7F)
         if i
-        not in (0x20, 0x22, 0x23, 0x3C, 0x3E)
+        not in (0x20, 0x22, 0x23, 0x3C, 0x3E)  # noqa: RUF005
         + (0x3F, 0x60, 0x7B, 0x7D)
         + (0x2F, 0x3A, 0x3B, 0x3D, 0x40, 0x5B, 0x5C, 0x5D, 0x5E, 0x7C)
     ]
@@ -68,7 +69,7 @@ PASSWORD_SAFE = "".join(
         chr(i)
         for i in range(0x20, 0x7F)
         if i
-        not in (0x20, 0x22, 0x23, 0x3C, 0x3E)
+        not in (0x20, 0x22, 0x23, 0x3C, 0x3E)  # noqa: RUF005
         + (0x3F, 0x60, 0x7B, 0x7D)
         + (0x2F, 0x3A, 0x3B, 0x3D, 0x40, 0x5B, 0x5C, 0x5D, 0x5E, 0x7C)
     ]
@@ -81,7 +82,7 @@ USERINFO_SAFE = "".join(
         chr(i)
         for i in range(0x20, 0x7F)
         if i
-        not in (0x20, 0x22, 0x23, 0x3C, 0x3E)
+        not in (0x20, 0x22, 0x23, 0x3C, 0x3E)  # noqa: RUF005
         + (0x3F, 0x60, 0x7B, 0x7D)
         + (0x2F, 0x3B, 0x3D, 0x40, 0x5B, 0x5C, 0x5D, 0x5E, 0x7C)
     ]
@@ -143,7 +144,7 @@ IPv4_STYLE_HOSTNAME = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$")
 IPv6_STYLE_HOSTNAME = re.compile(r"^\[.*\]$")
 
 
-class ParseResult(typing.NamedTuple):
+class ParseResult(NamedTuple):
     scheme: str
     userinfo: str
     host: str
@@ -154,22 +155,11 @@ class ParseResult(typing.NamedTuple):
 
     @property
     def authority(self) -> str:
-        return "".join(
-            [
-                f"{self.userinfo}@" if self.userinfo else "",
-                f"[{self.host}]" if ":" in self.host else self.host,
-                f":{self.port}" if self.port is not None else "",
-            ]
-        )
+        return (f"{self.userinfo}@" if self.userinfo else "") + self.netloc
 
     @property
     def netloc(self) -> str:
-        return "".join(
-            [
-                f"[{self.host}]" if ":" in self.host else self.host,
-                f":{self.port}" if self.port is not None else "",
-            ]
-        )
+        return format_host(self.host) + (f":{self.port}" if self.port is not None else "")
 
     def copy_with(self, **kwargs: str | None) -> ParseResult:
         if not kwargs:
@@ -199,6 +189,18 @@ class ParseResult(typing.NamedTuple):
 
 
 def urlparse(url: str = "", **kwargs: str | None) -> ParseResult:
+    # Long URLs skip the cache, which would otherwise retain up to 1 MiB per entry.
+    if type(url) is str and not kwargs and len(url) <= 2048:
+        return _cached_urlparse(url)
+    return _parse_url(url, **kwargs)
+
+
+@lru_cache(maxsize=128)
+def _cached_urlparse(url: str) -> ParseResult:
+    return _parse_url(url)
+
+
+def _parse_url(url: str = "", **kwargs: str | None) -> ParseResult:
     # Initial basic checks on allowable URLs.
     # ---------------------------------------
 
@@ -244,7 +246,8 @@ def urlparse(url: str = "", **kwargs: str | None) -> ParseResult:
     if "host" in kwargs:
         host = kwargs.get("host") or ""
         if ":" in host and not (host.startswith("[") and host.endswith("]")):
-            kwargs["host"] = f"[{host}]"
+            # A host without brackets is the decoded form that `URL.host` returns.
+            kwargs["host"] = format_host(host)
 
     # If any keyword arguments are provided, ensure they are valid.
     # -------------------------------------------------------------
@@ -349,11 +352,15 @@ def encode_host(host: str) -> str:
         # [RFC3513] or later, is distinguished by enclosing the IP literal
         # within square brackets ("[" and "]").  This is the only place where
         # square bracket characters are allowed in the URI syntax."
+        address, percent, zone = host[1:-1].partition("%")
+        # "%25" is how RFC 6874 writes the "%" before a zone, so a zone that starts with "25" needs "%2525".
+        if len(zone) > 2:
+            zone = zone.removeprefix("25")
         try:
-            ipaddress.IPv6Address(host[1:-1])
+            ipaddress.IPv6Address(address + percent + zone)
         except ipaddress.AddressValueError:
             raise InvalidURL(f"Invalid IPv6 address: {host!r}")
-        return host[1:-1]
+        return address + percent + zone
 
     elif host.isascii():
         # Regular ASCII hostnames
@@ -369,6 +376,11 @@ def encode_host(host: str) -> str:
         return idna.encode(host.lower()).decode("ascii")
     except idna.IDNAError:
         raise InvalidURL(f"Invalid IDNA hostname: {host!r}")
+
+
+def format_host(host: str) -> str:
+    # An IPv6 host goes in brackets, and the "%" before its zone is written "%25".
+    return f"[{host.replace('%', '%25')}]" if ":" in host else host
 
 
 def normalize_port(port: str | int | None, scheme: str) -> int | None:
@@ -480,7 +492,7 @@ def quote(string: str, safe: str) -> str:
         need to be escaped. Unreserved characters are always treated as safe.
         See: https://www.rfc-editor.org/rfc/rfc3986#section-2.3
     """
-    parts = []
+    parts: list[str] = []
     current_position = 0
     for match in re.finditer(PERCENT_ENCODED_REGEX, string):
         start_position, end_position = match.start(), match.end()

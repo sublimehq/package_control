@@ -29,11 +29,14 @@ except ImportError:  # pragma: no cover
 
 
 __all__ = [
-    "AsyncHTTPConnection",
-    "AsyncConnectionPool",
-    "AsyncHTTPProxy",
-    "AsyncHTTP11Connection",
-    "AsyncHTTP2Connection",
     "AsyncConnectionInterface",
+    "AsyncConnectionPool",
+    "AsyncHTTP2Connection",
+    "AsyncHTTP11Connection",
+    "AsyncHTTPConnection",
+    "AsyncHTTPProxy",
     "AsyncSOCKSProxy",
 ]
+
+AsyncHTTP2Connection.__module__ = "httpcore2"
+AsyncSOCKSProxy.__module__ = "httpcore2"

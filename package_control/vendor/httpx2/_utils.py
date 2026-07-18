@@ -3,13 +3,15 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
-import typing
+from re import Pattern
+from typing import TYPE_CHECKING, Any
 from urllib.request import getproxies
 
 from ._exceptions import InvalidURL
-from ._types import PrimitiveData
+from ._types import AnyStr, PrimitiveData
+from ._urlparse import format_host
 
-if typing.TYPE_CHECKING:
+if TYPE_CHECKING:
     from ._urls import URL
 
 
@@ -70,10 +72,13 @@ def get_environment_proxies() -> dict[str, str | None]:
                     addr, _, subnet = hostname.partition("/")
                     mounts[f"all://[{addr}]/{subnet}"] = None
                 else:
-                    mounts[f"all://[{hostname}]"] = None
+                    mounts[f"all://{format_host(hostname)}"] = None
             elif hostname.lower() == "localhost":
                 mounts[f"all://{hostname}"] = None
             elif hostname.startswith("["):
+                mounts[f"all://{hostname}"] = None
+            elif hostname.startswith("*.") and "/" not in hostname:
+                # NO_PROXY=*.google.com is treated like .google.com
                 mounts[f"all://{hostname}"] = None
             elif "/" not in hostname:
                 mounts[f"all://*{hostname}"] = None
@@ -95,11 +100,11 @@ def to_str(value: str | bytes, encoding: str = "utf-8") -> str:
     return value if isinstance(value, str) else value.decode(encoding)
 
 
-def to_bytes_or_str(value: str, match_type_of: typing.AnyStr) -> typing.AnyStr:
+def to_bytes_or_str(value: str, match_type_of: AnyStr) -> AnyStr:
     return value if isinstance(match_type_of, str) else value.encode()
 
 
-def peek_filelike_length(stream: typing.Any) -> int | None:
+def peek_filelike_length(stream: Any) -> int | None:
     """
     Given a file-like stream object, return its length in number of bytes
     without reading it into memory.
@@ -124,7 +129,7 @@ def peek_filelike_length(stream: typing.Any) -> int | None:
     return length
 
 
-def peek_filelike_remaining_length(stream: typing.Any) -> int | None:
+def peek_filelike_remaining_length(stream: Any) -> int | None:
     """Return the remaining byte length without changing the stream position."""
     try:
         offset: int = stream.tell()
@@ -190,7 +195,7 @@ class URLPattern:
 
         url = URL(pattern)
         self.network = None
-        prefix = url.path[1:] if url.path.startswith("/") else url.path
+        prefix = url.path.removeprefix("/")
         if prefix and (is_ipv4_hostname(url.host) or is_ipv6_hostname(url.host)):
             # A CIDR-style host, e.g. "all://192.168.0.0/16" or "all://[::1]/64".
             host = f"[{url.host}]" if ":" in url.host else url.host
@@ -206,7 +211,7 @@ class URLPattern:
         self.host = "" if url.host == "*" else url.host
         self.port = url.port
         if self.network is not None:
-            self.host_regex: typing.Pattern[str] | None = None
+            self.host_regex: Pattern[str] | None = None
         elif not url.host or url.host == "*":
             self.host_regex = None
         elif url.host.startswith("*."):
@@ -262,7 +267,7 @@ class URLPattern:
     def __lt__(self, other: URLPattern) -> bool:
         return self.priority < other.priority
 
-    def __eq__(self, other: typing.Any) -> bool:
+    def __eq__(self, other: object) -> bool:
         return isinstance(other, URLPattern) and self.pattern == other.pattern
 
 

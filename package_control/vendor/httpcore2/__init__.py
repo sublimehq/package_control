@@ -1,3 +1,5 @@
+from importlib.metadata import version
+
 from ._api import request, stream
 from ._async import (
     AsyncConnectionInterface,
@@ -8,8 +10,8 @@ from ._async import (
     AsyncHTTPProxy,
     AsyncSOCKSProxy,
 )
+from ._backends.auto import AutoBackend
 from ._backends.base import (
-    SOCKET_OPTION,
     AsyncNetworkBackend,
     AsyncNetworkStream,
     NetworkBackend,
@@ -45,6 +47,7 @@ from ._sync import (
     HTTPProxy,
     SOCKSProxy,
 )
+from ._types import SOCKET_OPTION
 
 # The 'httpcore2.AnyIOBackend' class is conditional on 'anyio' being installed.
 try:
@@ -68,7 +71,7 @@ except ImportError:  # pragma: no cover
             raise RuntimeError(msg)
 
 
-__all__ = [
+__all__ = [  # noqa: RUF022
     # top-level requests
     "request",
     "stream",
@@ -97,6 +100,7 @@ __all__ = [
     # network backends, implementations
     "SyncBackend",
     "AnyIOBackend",
+    "AutoBackend",
     "TrioBackend",
     # network backends, mock implementations
     "AsyncMockBackend",
@@ -129,11 +133,4 @@ __all__ = [
     "WriteError",
 ]
 
-__version__ = "2.13.1"
-
-
-__locals = locals()
-for __name in __all__:
-    # Exclude SOCKET_OPTION, it causes AttributeError on Python 3.14
-    if not __name.startswith(("__", "SOCKET_OPTION")):
-        setattr(__locals[__name], "__module__", "httpcore2")  # noqa
+__version__ = version("httpcore2")

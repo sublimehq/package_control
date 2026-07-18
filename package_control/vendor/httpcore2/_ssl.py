@@ -2,8 +2,9 @@ import os
 import platform
 import re
 import ssl
+import sys
 
-import certifi
+from .. import truststore
 
 # Mirrors `truststore`'s Linux fallbacks for when OpenSSL's compiled-in paths are unusable:
 # https://github.com/sethmlarson/truststore/blob/0714f72a739d182cdb8502f4e1bb4cf7ebfe4eb5/src/truststore/_openssl.py#L8-L19
@@ -26,6 +27,8 @@ def default_ssl_context(*, _trust_env: bool = True) -> ssl.SSLContext:
         return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     # `truststore` re-adds verify paths per handshake, which OpenSSL < 3.4 accumulates (sethmlarson/truststore#212).
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    if sys.version_info >= (3, 13):  # pragma: no cover - Python 3.13+ only
+        ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN | ssl.VERIFY_X509_STRICT
     # Compiled-in paths, since `set_default_verify_paths()` would read `SSL_CERT_*`.
     paths = ssl.get_default_verify_paths()
     cafile = paths.openssl_cafile if os.path.isfile(paths.openssl_cafile) else None
@@ -38,3 +41,6 @@ def default_ssl_context(*, _trust_env: bool = True) -> ssl.SSLContext:
     if cafile or capath:
         ctx.load_verify_locations(cafile, capath)
     return ctx
+
+
+default_ssl_context.__module__ = "httpcore2"

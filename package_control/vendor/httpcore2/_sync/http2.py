@@ -4,27 +4,27 @@ import enum
 import logging
 import time
 import types
-import typing
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
+from typing import Self
 
 from ... import h2
-from ...h2 import config as h2_config
-h2.config = h2_config
-from ...h2 import connection as h2_connection
-h2.connection = h2_connection
-from ...h2 import events as h2_events
-h2.events = h2_events
-from ...h2 import exceptions as h2_exceptions
-h2.exceptions = h2_exceptions
-from ...h2 import settings as h2_settings
-h2.settings = h2_settings
+from ...h2 import config as ___vendorize__0
+h2.config = ___vendorize__0
+from ... import h2
+from ...h2 import connection as ___vendorize__0
+h2.connection = ___vendorize__0
+from ... import h2
+from ...h2 import events as ___vendorize__0
+h2.events = ___vendorize__0
+from ... import h2
+from ...h2 import exceptions as ___vendorize__0
+h2.exceptions = ___vendorize__0
+from ... import h2
+from ...h2 import settings as ___vendorize__0
+h2.settings = ___vendorize__0
 
 from .._backends.base import NetworkStream
-from .._exceptions import (
-    ConnectionNotAvailable,
-    LocalProtocolError,
-    RemoteProtocolError,
-)
+from .._exceptions import ConnectionNotAvailable, LocalProtocolError, RemoteProtocolError
 from .._models import Origin, Request, Response
 from .._synchronization import Lock, Semaphore, ShieldCancellation
 from .._trace import Trace
@@ -35,7 +35,7 @@ logger = logging.getLogger("httpcore2.http2")
 
 
 def has_body_headers(request: Request) -> bool:
-    return any(k.lower() == b"content-length" or k.lower() == b"transfer-encoding" for k, v in request.headers)
+    return any(k.lower() == b"content-length" or k.lower() == b"transfer-encoding" for k, _v in request.headers)
 
 
 class HTTPConnectionState(enum.IntEnum):
@@ -111,8 +111,7 @@ class HTTP2Connection(ConnectionInterface):
 
                 self._sent_connection_init = True
 
-                # Initially start with just 1 until the remote server provides
-                # its max_concurrent_streams value
+                # Start at 1 until the server's initial SETTINGS frame arrives.
                 self._max_streams = 1
 
                 # Revoked permits still held by active or queued requests.
@@ -162,7 +161,7 @@ class HTTP2Connection(ConnectionInterface):
                     "stream_id": stream_id,
                 },
             )
-        except BaseException as exc:  # noqa: PIE786
+        except BaseException as exc:
             with ShieldCancellation():
                 kwargs = {"stream_id": stream_id}
                 with Trace("response_closed", logger, request, kwargs):
@@ -227,7 +226,9 @@ class HTTP2Connection(ConnectionInterface):
         # In order to gracefully handle HTTP/1.1 and HTTP/2 we always require
         # HTTP/1.1 style headers, and map them appropriately if we end up on
         # an HTTP/2 connection.
-        authority = [v for k, v in request.headers if k.lower() == b"host"][0]
+        authority = next((v for k, v in request.headers if k.lower() == b"host"), None)
+        if authority is None:
+            raise LocalProtocolError("Missing mandatory Host: header")
 
         headers = [
             (b":method", request.method),
@@ -255,7 +256,7 @@ class HTTP2Connection(ConnectionInterface):
         if not has_body_headers(request):
             return
 
-        assert isinstance(request.stream, typing.Iterable)
+        assert isinstance(request.stream, Iterable)
         with safe_iterate(request.stream) as iterator:
             for chunk in iterator:
                 self._send_stream_data(request, stream_id, chunk)
@@ -293,7 +294,7 @@ class HTTP2Connection(ConnectionInterface):
                 break
 
         status_code = 200
-        headers = []
+        headers: list[tuple[bytes, bytes]] = []
         assert event.headers is not None
         for k, v in event.headers:
             if k == b":status":
@@ -328,7 +329,10 @@ class HTTP2Connection(ConnectionInterface):
         Will read more data from the network if required.
         """
         while not self._events.get(stream_id):
-            self._receive_events(request, stream_id)
+            with self._read_lock:
+                if not self._events.get(stream_id):
+                    self._receive_events(request, stream_id)
+            self._write_outgoing_data(request)
         event = self._events[stream_id].pop(0)
         if isinstance(event, h2.events.StreamReset):
             raise RemoteProtocolError(event)
@@ -336,66 +340,63 @@ class HTTP2Connection(ConnectionInterface):
 
     def _receive_events(self, request: Request, stream_id: int | None = None) -> None:
         """
-        Read some data from the network until we see one or more events
-        for a given stream ID.
+        Read some data from the network and dispatch the resulting events.
+
+        The caller holds `_read_lock`, re-checks what it is waiting for after
+        acquiring it, since another task may have read it in the meantime, and
+        flushes outgoing data once the lock is released.
         """
-        with self._read_lock:
-            if self._connection_terminated is not None:
-                last_stream_id = self._connection_terminated.last_stream_id
-                if stream_id and last_stream_id and stream_id > last_stream_id:
-                    self._request_count -= 1
-                    raise ConnectionNotAvailable()
-                raise RemoteProtocolError(self._connection_terminated)
+        if self._connection_terminated is not None:
+            last_stream_id = self._connection_terminated.last_stream_id
+            if stream_id and last_stream_id and stream_id > last_stream_id:
+                self._request_count -= 1
+                raise ConnectionNotAvailable()
+            raise RemoteProtocolError(self._connection_terminated)
 
-            # This conditional is a bit icky. We don't want to block reading if we've
-            # actually got an event to return for a given stream. We need to do that
-            # check *within* the atomic read lock. Though it also need to be optional,
-            # because when we call it from `_wait_for_outgoing_flow` we *do* want to
-            # block until we've available flow control, event when we have events
-            # pending for the stream ID we're attempting to send on.
-            if stream_id is None or not self._events.get(stream_id):
-                events = self._read_incoming_data(request)
-                for event in events:
-                    if isinstance(event, h2.events.RemoteSettingsChanged):
-                        with Trace("receive_remote_settings", logger, request) as trace:
-                            trace.return_value = event
+        events = self._read_incoming_data(request)
+        for event in events:
+            if isinstance(event, h2.events.RemoteSettingsChanged):
+                with Trace("receive_remote_settings", logger, request) as trace:
+                    trace.return_value = event
 
-                    elif isinstance(
-                        event,
-                        (
-                            h2.events.ResponseReceived,
-                            h2.events.DataReceived,
-                            h2.events.StreamEnded,
-                            h2.events.StreamReset,
-                        ),
-                    ):
-                        if event.stream_id in self._events:
-                            self._events[event.stream_id].append(event)
+            elif isinstance(
+                event,
+                (
+                    h2.events.ResponseReceived,
+                    h2.events.DataReceived,
+                    h2.events.StreamEnded,
+                    h2.events.StreamReset,
+                ),
+            ):
+                if event.stream_id in self._events:
+                    self._events[event.stream_id].append(event)
 
-                    elif isinstance(event, h2.events.ConnectionTerminated):
-                        self._connection_terminated = event
-
-        self._write_outgoing_data(request)
+            elif isinstance(event, h2.events.ConnectionTerminated):
+                self._connection_terminated = event
 
     def _receive_remote_settings_change(self, event: h2.events.RemoteSettingsChanged) -> None:
         max_concurrent_streams = event.changed_settings.get(h2.settings.SettingCodes.MAX_CONCURRENT_STREAMS)
-        if max_concurrent_streams:
-            new_max_streams = min(
-                max_concurrent_streams.new_value,
-                self._h2_state.local_settings.max_concurrent_streams,
-            )
-            if new_max_streams and new_max_streams != self._max_streams:
-                # Never wait for permits while holding the read lock.
-                while new_max_streams > self._max_streams:
-                    if self._max_streams_deficit > 0:
-                        self._max_streams_deficit -= 1
-                    else:
-                        self._max_streams_semaphore.release()
-                    self._max_streams += 1
-                while new_max_streams < self._max_streams:
-                    if not self._max_streams_semaphore.acquire_if_available():
-                        self._max_streams_deficit += 1
-                    self._max_streams -= 1
+        remote_max_streams = (
+            max_concurrent_streams.new_value
+            if max_concurrent_streams is not None
+            else self._h2_state.remote_settings.max_concurrent_streams
+        )
+        new_max_streams = min(
+            remote_max_streams,
+            self._h2_state.local_settings.max_concurrent_streams,
+        )
+        if new_max_streams and new_max_streams != self._max_streams:
+            # Never wait for permits while holding the read lock.
+            while new_max_streams > self._max_streams:
+                if self._max_streams_deficit > 0:
+                    self._max_streams_deficit -= 1
+                else:
+                    self._max_streams_semaphore.release()
+                self._max_streams += 1
+            while new_max_streams < self._max_streams:
+                if not self._max_streams_semaphore.acquire_if_available():
+                    self._max_streams_deficit += 1
+                self._max_streams -= 1
 
     def _response_closed(self, stream_id: int) -> None:
         with self._state_lock:
@@ -494,15 +495,17 @@ class HTTP2Connection(ConnectionInterface):
         WindowUpdated frames have increased the flow rate.
         https://tools.ietf.org/html/rfc7540#section-6.9
         """
-        local_flow: int = self._h2_state.local_flow_control_window(stream_id)
-        max_frame_size: int = self._h2_state.max_outbound_frame_size
-        flow = min(local_flow, max_frame_size)
-        while flow <= 0:
-            self._receive_events(request)
-            local_flow = self._h2_state.local_flow_control_window(stream_id)
-            max_frame_size = self._h2_state.max_outbound_frame_size
+        while True:
+            local_flow: int = self._h2_state.local_flow_control_window(stream_id)
+            max_frame_size: int = self._h2_state.max_outbound_frame_size
             flow = min(local_flow, max_frame_size)
-        return flow
+            if flow > 0:
+                return flow
+            with self._read_lock:
+                if self._h2_state.local_flow_control_window(stream_id) > 0:
+                    continue
+                self._receive_events(request)
+            self._write_outgoing_data(request)
 
     # Interface for connection pooling...
 
@@ -548,7 +551,7 @@ class HTTP2Connection(ConnectionInterface):
     # These context managers are not used in the standard flow, but are
     # useful for testing or working with connection instances directly.
 
-    def __enter__(self) -> HTTP2Connection:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(
@@ -590,3 +593,6 @@ class HTTP2ConnectionByteStream:
             kwargs = {"stream_id": self._stream_id}
             with Trace("response_closed", logger, self._request, kwargs):
                 self._connection._response_closed(stream_id=self._stream_id)
+
+
+HTTP2Connection.__module__ = "httpcore2"

@@ -13,7 +13,7 @@ from ._transports import *
 from ._types import *
 from ._urls import *
 
-__all__ = [
+__all__ = [  # noqa: RUF022
     # __version__.py
     "__description__",
     "__title__",
@@ -115,7 +115,7 @@ for __name in __all__:
 
 def __getattr__(name: str) -> object:  # pragma: no cover
     if name == "main":
-        from .. import warnings
+        import warnings
 
         warnings.warn(
             "`httpx2.main` is deprecated and will be removed in a future release. "

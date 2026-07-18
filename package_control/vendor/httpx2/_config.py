@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import dataclasses
 import os
-import typing
+from typing import TYPE_CHECKING, SupportsFloat
 
 from ._models import Headers
 from ._types import CertTypes, HeaderTypes, TimeoutTypes
 from ._urls import URL
 
-if typing.TYPE_CHECKING:
+if TYPE_CHECKING:
     import ssl  # pragma: no cover
 
 __all__ = ["Limits", "Proxy", "Timeout", "create_ssl_context"]
@@ -27,7 +27,7 @@ def create_ssl_context(
     trust_env: bool = True,
 ) -> ssl.SSLContext:
     import ssl
-    from .. import warnings
+    import warnings
 
     from .. import httpcore2
 
@@ -85,14 +85,19 @@ class Timeout:
                                 # 5s timeout elsewhere.
     """
 
+    connect: float | None
+    read: float | None
+    write: float | None
+    pool: float | None
+
     def __init__(
         self,
         timeout: TimeoutTypes | UnsetType = UNSET,
         *,
-        connect: None | float | UnsetType = UNSET,
-        read: None | float | UnsetType = UNSET,
-        write: None | float | UnsetType = UNSET,
-        pool: None | float | UnsetType = UNSET,
+        connect: float | UnsetType | None = UNSET,
+        read: float | UnsetType | None = UNSET,
+        write: float | UnsetType | None = UNSET,
+        pool: float | UnsetType | None = UNSET,
     ) -> None:
         if isinstance(timeout, Timeout):
             # Passed as a single explicit Timeout.
@@ -100,10 +105,10 @@ class Timeout:
             assert read is UNSET
             assert write is UNSET
             assert pool is UNSET
-            self.connect = timeout.connect  # type: typing.Optional[float]
-            self.read = timeout.read  # type: typing.Optional[float]
-            self.write = timeout.write  # type: typing.Optional[float]
-            self.pool = timeout.pool  # type: typing.Optional[float]
+            self.connect = timeout.connect
+            self.read = timeout.read
+            self.write = timeout.write
+            self.pool = timeout.pool
         elif isinstance(timeout, tuple):
             # Passed as a tuple.
             self.connect = timeout[0]
@@ -123,6 +128,10 @@ class Timeout:
         else:
             if isinstance(timeout, UnsetType):
                 raise ValueError("httpx2.Timeout must either include a default, or set all four parameters explicitly.")
+            if timeout is not None and not isinstance(timeout, SupportsFloat):
+                raise TypeError(
+                    f"Invalid timeout: expected a number, `None`, a tuple or `httpx2.Timeout`, got {type(timeout)!r}."
+                )
             self.connect = timeout if isinstance(connect, UnsetType) else connect
             self.read = timeout if isinstance(read, UnsetType) else read
             self.write = timeout if isinstance(write, UnsetType) else write
@@ -143,7 +152,7 @@ class Timeout:
         return f"{class_name}(connect={self.connect}, read={self.read}, write={self.write}, pool={self.pool})"
 
 
-@dataclasses.dataclass()
+@dataclasses.dataclass(kw_only=True)
 class Limits:
     """
     Configuration for limits to various client behaviors.

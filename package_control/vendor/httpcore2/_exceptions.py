@@ -1,14 +1,16 @@
-import contextlib
-import typing
+from __future__ import annotations
 
-ExceptionMapping = typing.Mapping[typing.Type[Exception], typing.Type[Exception]]
+import contextlib
+from collections.abc import Generator
+
+from ._types import ExceptionMapping
 
 
 @contextlib.contextmanager
-def map_exceptions(map: ExceptionMapping) -> typing.Iterator[None]:
+def map_exceptions(map: ExceptionMapping) -> Generator[None]:
     try:
         yield
-    except Exception as exc:  # noqa: PIE786
+    except Exception as exc:
         for from_exc, to_exc in map.items():
             if isinstance(exc, from_exc):
                 raise to_exc(exc) from exc
@@ -79,3 +81,20 @@ class ReadError(NetworkError):
 
 class WriteError(NetworkError):
     pass
+
+
+ConnectionNotAvailable.__module__ = "httpcore2"
+ProxyError.__module__ = "httpcore2"
+ProtocolError.__module__ = "httpcore2"
+LocalProtocolError.__module__ = "httpcore2"
+RemoteProtocolError.__module__ = "httpcore2"
+UnsupportedProtocol.__module__ = "httpcore2"
+TimeoutException.__module__ = "httpcore2"
+PoolTimeout.__module__ = "httpcore2"
+ConnectTimeout.__module__ = "httpcore2"
+ReadTimeout.__module__ = "httpcore2"
+WriteTimeout.__module__ = "httpcore2"
+NetworkError.__module__ = "httpcore2"
+ConnectError.__module__ = "httpcore2"
+ReadError.__module__ = "httpcore2"
+WriteError.__module__ = "httpcore2"

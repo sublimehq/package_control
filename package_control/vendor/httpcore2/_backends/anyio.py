@@ -1,9 +1,18 @@
 from __future__ import annotations
 
 import ssl
-import typing
+from collections.abc import Iterable
+from typing import Any
 
 from ... import anyio
+from ... import anyio
+from ...anyio import abc as ___vendorize__0
+anyio.abc = ___vendorize__0
+from ... import anyio
+from ...anyio import streams as ___vendorize__0
+anyio.streams = ___vendorize__0
+from ...anyio.streams import tls as ___vendorize__1
+anyio.streams.tls = ___vendorize__1
 
 from .._exceptions import (
     ConnectError,
@@ -14,20 +23,23 @@ from .._exceptions import (
     WriteTimeout,
     map_exceptions,
 )
+from .._types import SOCKET_OPTION
 from .._utils import is_socket_readable
-from .base import SOCKET_OPTION, AsyncNetworkBackend, AsyncNetworkStream
+from .base import AsyncNetworkBackend, AsyncNetworkStream
 
 
 class AnyIOStream(AsyncNetworkStream):
     def __init__(self, stream: anyio.abc.ByteStream) -> None:
         self._stream = stream
+        self._socket = stream.extra(anyio.abc.SocketAttribute.raw_socket, None)
 
     async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
-        exc_map = {
+        exc_map: dict[type[Exception], type[Exception]] = {
             TimeoutError: ReadTimeout,
             anyio.BrokenResourceError: ReadError,
             anyio.ClosedResourceError: ReadError,
             anyio.EndOfStream: ReadError,
+            ssl.SSLError: ReadError,
         }
         with map_exceptions(exc_map):
             with anyio.fail_after(timeout):
@@ -40,11 +52,12 @@ class AnyIOStream(AsyncNetworkStream):
         if not buffer:
             return
 
-        exc_map = {
+        exc_map: dict[type[Exception], type[Exception]] = {
             TimeoutError: WriteTimeout,
             anyio.BrokenResourceError: WriteError,
             anyio.ClosedResourceError: WriteError,
             anyio.EndOfStream: WriteError,
+            ssl.SSLError: WriteError,
         }
         with map_exceptions(exc_map):
             with anyio.fail_after(timeout):
@@ -59,7 +72,7 @@ class AnyIOStream(AsyncNetworkStream):
         server_hostname: str | None = None,
         timeout: float | None = None,
     ) -> AsyncNetworkStream:
-        exc_map = {
+        exc_map: dict[type[Exception], type[Exception]] = {
             TimeoutError: ConnectTimeout,
             anyio.BrokenResourceError: ConnectError,
             anyio.EndOfStream: ConnectError,
@@ -80,7 +93,7 @@ class AnyIOStream(AsyncNetworkStream):
                 raise exc
         return AnyIOStream(ssl_stream)
 
-    def get_extra_info(self, info: str) -> typing.Any:
+    def get_extra_info(self, info: str) -> Any:
         if info == "ssl_object":
             return self._stream.extra(anyio.streams.tls.TLSAttribute.ssl_object, None)
         if info == "client_addr":
@@ -88,10 +101,9 @@ class AnyIOStream(AsyncNetworkStream):
         if info == "server_addr":
             return self._stream.extra(anyio.abc.SocketAttribute.remote_address, None)
         if info == "socket":
-            return self._stream.extra(anyio.abc.SocketAttribute.raw_socket, None)
+            return self._socket
         if info == "is_readable":
-            sock = self._stream.extra(anyio.abc.SocketAttribute.raw_socket, None)
-            return is_socket_readable(sock)
+            return is_socket_readable(self._socket)
         return None
 
 
@@ -102,11 +114,11 @@ class AnyIOBackend(AsyncNetworkBackend):
         port: int,
         timeout: float | None = None,
         local_address: str | None = None,
-        socket_options: typing.Iterable[SOCKET_OPTION] | None = None,
+        socket_options: Iterable[SOCKET_OPTION] | None = None,
     ) -> AsyncNetworkStream:  # pragma: no cover
         if socket_options is None:
             socket_options = []
-        exc_map = {
+        exc_map: dict[type[Exception], type[Exception]] = {
             TimeoutError: ConnectTimeout,
             OSError: ConnectError,
             anyio.BrokenResourceError: ConnectError,
@@ -127,11 +139,11 @@ class AnyIOBackend(AsyncNetworkBackend):
         self,
         path: str,
         timeout: float | None = None,
-        socket_options: typing.Iterable[SOCKET_OPTION] | None = None,
+        socket_options: Iterable[SOCKET_OPTION] | None = None,
     ) -> AsyncNetworkStream:  # pragma: no cover
         if socket_options is None:
             socket_options = []
-        exc_map = {
+        exc_map: dict[type[Exception], type[Exception]] = {
             TimeoutError: ConnectTimeout,
             OSError: ConnectError,
             anyio.BrokenResourceError: ConnectError,
@@ -145,3 +157,6 @@ class AnyIOBackend(AsyncNetworkBackend):
 
     async def sleep(self, seconds: float) -> None:
         await anyio.sleep(seconds)  # pragma: no cover
+
+
+AnyIOBackend.__module__ = "httpcore2"

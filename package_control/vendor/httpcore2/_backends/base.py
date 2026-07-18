@@ -2,13 +2,10 @@ from __future__ import annotations
 
 import ssl
 import time
-import typing
+from collections.abc import Iterable
+from typing import Any
 
-SOCKET_OPTION = typing.Union[
-    typing.Tuple[int, int, int],
-    typing.Tuple[int, int, typing.Union[bytes, bytearray]],
-    typing.Tuple[int, int, None, int],
-]
+from .._types import SOCKET_OPTION
 
 
 class NetworkStream:
@@ -29,7 +26,7 @@ class NetworkStream:
     ) -> NetworkStream:
         raise NotImplementedError()  # pragma: no cover
 
-    def get_extra_info(self, info: str) -> typing.Any:
+    def get_extra_info(self, info: str) -> Any:
         return None  # pragma: no cover
 
 
@@ -40,7 +37,7 @@ class NetworkBackend:
         port: int,
         timeout: float | None = None,
         local_address: str | None = None,
-        socket_options: typing.Iterable[SOCKET_OPTION] | None = None,
+        socket_options: Iterable[SOCKET_OPTION] | None = None,
     ) -> NetworkStream:
         raise NotImplementedError()  # pragma: no cover
 
@@ -48,7 +45,7 @@ class NetworkBackend:
         self,
         path: str,
         timeout: float | None = None,
-        socket_options: typing.Iterable[SOCKET_OPTION] | None = None,
+        socket_options: Iterable[SOCKET_OPTION] | None = None,
     ) -> NetworkStream:
         raise NotImplementedError()  # pragma: no cover
 
@@ -74,7 +71,7 @@ class AsyncNetworkStream:
     ) -> AsyncNetworkStream:
         raise NotImplementedError()  # pragma: no cover
 
-    def get_extra_info(self, info: str) -> typing.Any:
+    def get_extra_info(self, info: str) -> Any:
         return None  # pragma: no cover
 
 
@@ -85,7 +82,7 @@ class AsyncNetworkBackend:
         port: int,
         timeout: float | None = None,
         local_address: str | None = None,
-        socket_options: typing.Iterable[SOCKET_OPTION] | None = None,
+        socket_options: Iterable[SOCKET_OPTION] | None = None,
     ) -> AsyncNetworkStream:
         raise NotImplementedError()  # pragma: no cover
 
@@ -93,9 +90,15 @@ class AsyncNetworkBackend:
         self,
         path: str,
         timeout: float | None = None,
-        socket_options: typing.Iterable[SOCKET_OPTION] | None = None,
+        socket_options: Iterable[SOCKET_OPTION] | None = None,
     ) -> AsyncNetworkStream:
         raise NotImplementedError()  # pragma: no cover
 
     async def sleep(self, seconds: float) -> None:
         raise NotImplementedError()  # pragma: no cover
+
+
+AsyncNetworkStream.__module__ = "httpcore2"
+AsyncNetworkBackend.__module__ = "httpcore2"
+NetworkStream.__module__ = "httpcore2"
+NetworkBackend.__module__ = "httpcore2"

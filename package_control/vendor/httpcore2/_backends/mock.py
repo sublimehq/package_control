@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import ssl
-import typing
+from collections.abc import Iterable
+from typing import Any
 
 from .._exceptions import ReadError
+from .._types import SOCKET_OPTION
 from .base import (
-    SOCKET_OPTION,
     AsyncNetworkBackend,
     AsyncNetworkStream,
     NetworkBackend,
@@ -48,7 +49,7 @@ class MockStream(NetworkStream):
     ) -> NetworkStream:
         return self
 
-    def get_extra_info(self, info: str) -> typing.Any:
+    def get_extra_info(self, info: str) -> Any:
         return MockSSLObject(http2=self._http2) if info == "ssl_object" else None
 
     def __repr__(self) -> str:
@@ -66,7 +67,7 @@ class MockBackend(NetworkBackend):
         port: int,
         timeout: float | None = None,
         local_address: str | None = None,
-        socket_options: typing.Iterable[SOCKET_OPTION] | None = None,
+        socket_options: Iterable[SOCKET_OPTION] | None = None,
     ) -> NetworkStream:
         return MockStream(list(self._buffer), http2=self._http2)
 
@@ -74,7 +75,7 @@ class MockBackend(NetworkBackend):
         self,
         path: str,
         timeout: float | None = None,
-        socket_options: typing.Iterable[SOCKET_OPTION] | None = None,
+        socket_options: Iterable[SOCKET_OPTION] | None = None,
     ) -> NetworkStream:
         return MockStream(list(self._buffer), http2=self._http2)
 
@@ -109,7 +110,7 @@ class AsyncMockStream(AsyncNetworkStream):
     ) -> AsyncNetworkStream:
         return self
 
-    def get_extra_info(self, info: str) -> typing.Any:
+    def get_extra_info(self, info: str) -> Any:
         return MockSSLObject(http2=self._http2) if info == "ssl_object" else None
 
     def __repr__(self) -> str:
@@ -127,7 +128,7 @@ class AsyncMockBackend(AsyncNetworkBackend):
         port: int,
         timeout: float | None = None,
         local_address: str | None = None,
-        socket_options: typing.Iterable[SOCKET_OPTION] | None = None,
+        socket_options: Iterable[SOCKET_OPTION] | None = None,
     ) -> AsyncNetworkStream:
         return AsyncMockStream(list(self._buffer), http2=self._http2)
 
@@ -135,9 +136,15 @@ class AsyncMockBackend(AsyncNetworkBackend):
         self,
         path: str,
         timeout: float | None = None,
-        socket_options: typing.Iterable[SOCKET_OPTION] | None = None,
+        socket_options: Iterable[SOCKET_OPTION] | None = None,
     ) -> AsyncNetworkStream:
         return AsyncMockStream(list(self._buffer), http2=self._http2)
 
     async def sleep(self, seconds: float) -> None:
         pass
+
+
+AsyncMockBackend.__module__ = "httpcore2"
+AsyncMockStream.__module__ = "httpcore2"
+MockBackend.__module__ = "httpcore2"
+MockStream.__module__ = "httpcore2"

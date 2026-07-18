@@ -1,19 +1,26 @@
 from __future__ import annotations
 
-from ... import warnings
+__all__ = (
+    "MemoryObjectReceiveStream",
+    "MemoryObjectSendStream",
+    "MemoryObjectStreamStatistics",
+)
+
+import warnings
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from types import TracebackType
 from typing import Generic, NamedTuple, TypeVar
 
-from .. import (
+from .._core._exceptions import (
     BrokenResourceError,
     ClosedResourceError,
     EndOfStream,
     WouldBlock,
 )
+from .._core._synchronization import Event
 from .._core._testing import TaskInfo, get_current_task
-from ..abc import Event, ObjectReceiveStream, ObjectSendStream
+from ..abc import ObjectReceiveStream, ObjectSendStream
 from ..lowlevel import checkpoint
 
 T_Item = TypeVar("T_Item")
@@ -34,7 +41,7 @@ class MemoryObjectStreamStatistics(NamedTuple):
 
 
 @dataclass(eq=False)
-class MemoryObjectItemReceiver(Generic[T_Item]):
+class _MemoryObjectItemReceiver(Generic[T_Item]):
     task_info: TaskInfo = field(init=False, default_factory=get_current_task)
     item: T_Item = field(init=False)
 
@@ -46,12 +53,12 @@ class MemoryObjectItemReceiver(Generic[T_Item]):
 
 
 @dataclass(eq=False)
-class MemoryObjectStreamState(Generic[T_Item]):
+class _MemoryObjectStreamState(Generic[T_Item]):
     max_buffer_size: float = field()
     buffer: deque[T_Item] = field(init=False, default_factory=deque)
     open_send_channels: int = field(init=False, default=0)
     open_receive_channels: int = field(init=False, default=0)
-    waiting_receivers: OrderedDict[Event, MemoryObjectItemReceiver[T_Item]] = field(
+    waiting_receivers: OrderedDict[Event, _MemoryObjectItemReceiver[T_Item]] = field(
         init=False, default_factory=OrderedDict
     )
     waiting_senders: OrderedDict[Event, T_Item] = field(
@@ -70,9 +77,10 @@ class MemoryObjectStreamState(Generic[T_Item]):
 
 
 @dataclass(eq=False)
-class MemoryObjectReceiveStream(Generic[T_co], ObjectReceiveStream[T_co]):
-    _state: MemoryObjectStreamState[T_co]
+class MemoryObjectReceiveStream(ObjectReceiveStream[T_co], Generic[T_co]):
+    _state: _MemoryObjectStreamState[T_co]
     _closed: bool = field(init=False, default=False)
+    _waiters: set[Event] | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
         self._state.open_receive_channels += 1
@@ -110,20 +118,29 @@ class MemoryObjectReceiveStream(Generic[T_co], ObjectReceiveStream[T_co]):
         try:
             return self.receive_nowait()
         except WouldBlock:
+            if self._waiters is None:
+                self._waiters = set[Event]()
+
             # Add ourselves in the queue
             receive_event = Event()
-            receiver = MemoryObjectItemReceiver[T_co]()
+            self._waiters.add(receive_event)
+            receiver = _MemoryObjectItemReceiver[T_co]()
             self._state.waiting_receivers[receive_event] = receiver
 
             try:
                 await receive_event.wait()
             finally:
                 self._state.waiting_receivers.pop(receive_event, None)
+                if self._waiters is not None:
+                    self._waiters.remove(receive_event)
 
             try:
                 return receiver.item
             except AttributeError:
-                raise EndOfStream
+                if self._closed:
+                    raise ClosedResourceError from None
+                else:
+                    raise EndOfStream from None
 
     def clone(self) -> MemoryObjectReceiveStream[T_co]:
         """
@@ -156,6 +173,13 @@ class MemoryObjectReceiveStream(Generic[T_co], ObjectReceiveStream[T_co]):
                 for event in send_events:
                     event.set()
 
+            if self._waiters is not None:
+                for event in self._waiters:
+                    self._state.waiting_receivers.pop(event, None)
+                    event.set()
+
+                self._waiters = None
+
     async def aclose(self) -> None:
         self.close()
 
@@ -183,14 +207,16 @@ class MemoryObjectReceiveStream(Generic[T_co], ObjectReceiveStream[T_co]):
             warnings.warn(
                 f"Unclosed <{self.__class__.__name__} at {id(self):x}>",
                 ResourceWarning,
+                stacklevel=1,
                 source=self,
             )
 
 
 @dataclass(eq=False)
-class MemoryObjectSendStream(Generic[T_contra], ObjectSendStream[T_contra]):
-    _state: MemoryObjectStreamState[T_contra]
+class MemoryObjectSendStream(ObjectSendStream[T_contra], Generic[T_contra]):
+    _state: _MemoryObjectStreamState[T_contra]
     _closed: bool = field(init=False, default=False)
+    _waiters: set[Event] | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
         self._state.open_send_channels += 1
@@ -241,18 +267,26 @@ class MemoryObjectSendStream(Generic[T_contra], ObjectSendStream[T_contra]):
         try:
             self.send_nowait(item)
         except WouldBlock:
+            if self._waiters is None:
+                self._waiters = set[Event]()
+
             # Wait until there's someone on the receiving end
             send_event = Event()
+            self._waiters.add(send_event)
             self._state.waiting_senders[send_event] = item
             try:
                 await send_event.wait()
-            except BaseException:
-                self._state.waiting_senders.pop(send_event, None)
-                raise
+            finally:
+                if item_not_consumed := send_event in self._state.waiting_senders:
+                    del self._state.waiting_senders[send_event]
 
-            if send_event in self._state.waiting_senders:
-                del self._state.waiting_senders[send_event]
+                withdrawn = self._closed and send_event in self._waiters
+                self._waiters.discard(send_event)
+
+            if item_not_consumed:
                 raise BrokenResourceError from None
+            elif withdrawn:
+                raise ClosedResourceError from None
 
     def clone(self) -> MemoryObjectSendStream[T_contra]:
         """
@@ -286,6 +320,19 @@ class MemoryObjectSendStream(Generic[T_contra], ObjectSendStream[T_contra]):
                 for event in receive_events:
                     event.set()
 
+            if self._waiters is not None:
+                withdrawn = set[Event]()
+                for event in self._waiters:
+                    if event in self._state.waiting_senders:
+                        del self._state.waiting_senders[event]
+                        withdrawn.add(event)
+
+                    event.set()
+
+                # An event remaining on this set signals that its item was never
+                # delivered, and send() will raise ClosedResourceError
+                self._waiters = withdrawn
+
     async def aclose(self) -> None:
         self.close()
 
@@ -313,5 +360,6 @@ class MemoryObjectSendStream(Generic[T_contra], ObjectSendStream[T_contra]):
             warnings.warn(
                 f"Unclosed <{self.__class__.__name__} at {id(self):x}>",
                 ResourceWarning,
+                stacklevel=1,
                 source=self,
             )

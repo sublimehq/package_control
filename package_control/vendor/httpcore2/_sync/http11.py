@@ -5,8 +5,8 @@ import logging
 import ssl
 import time
 import types
-import typing
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
+from typing import Any, Self
 
 from ... import h11
 
@@ -28,11 +28,7 @@ logger = logging.getLogger("httpcore2.http11")
 
 
 # A subset of `h11.Event` types supported by `_send_event`
-H11SendEvent = typing.Union[
-    h11.Request,
-    h11.Data,
-    h11.EndOfMessage,
-]
+H11SendEvent = h11.Request | h11.Data | h11.EndOfMessage
 
 
 class HTTPConnectionState(enum.IntEnum):
@@ -69,6 +65,12 @@ class HTTP11Connection(ConnectionInterface):
             raise RuntimeError(f"Attempted to send request to {request.url.origin} on connection to {self._origin}")
 
         with self._state_lock:
+            # If the HTTP connection is idle but the socket is readable, then the
+            # only valid state is that the socket is about to return b"", indicating
+            # a server-initiated disconnect.
+            if self._state == HTTPConnectionState.IDLE and self._network_stream.get_extra_info("is_readable"):
+                with ShieldCancellation():
+                    self.close()
             if self._state in (HTTPConnectionState.NEW, HTTPConnectionState.IDLE):
                 self._request_count += 1
                 self._state = HTTPConnectionState.ACTIVE
@@ -146,7 +148,7 @@ class HTTP11Connection(ConnectionInterface):
         timeouts = request.extensions.get("timeout", {})
         timeout = timeouts.get("write", None)
 
-        assert isinstance(request.stream, typing.Iterable)
+        assert isinstance(request.stream, Iterable)
         with safe_iterate(request.stream) as iterator:
             for chunk in iterator:
                 event = h11.Data(data=chunk)
@@ -261,16 +263,7 @@ class HTTP11Connection(ConnectionInterface):
         # Read `_expire_at` once into a local: on free-threaded builds another
         # thread may reset it to `None` between the check and the comparison.
         expire_at = self._expire_at
-        keepalive_expired = expire_at is not None and now > expire_at
-
-        # If the HTTP connection is idle but the socket is readable, then the
-        # only valid state is that the socket is about to return b"", indicating
-        # a server-initiated disconnect.
-        server_disconnected = self._state == HTTPConnectionState.IDLE and self._network_stream.get_extra_info(
-            "is_readable"
-        )
-
-        return keepalive_expired or server_disconnected
+        return expire_at is not None and now > expire_at
 
     def is_idle(self) -> bool:
         return self._state == HTTPConnectionState.IDLE
@@ -290,7 +283,7 @@ class HTTP11Connection(ConnectionInterface):
     # These context managers are not used in the standard flow, but are
     # useful for testing or working with connection instances directly.
 
-    def __enter__(self) -> HTTP11Connection:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(
@@ -357,5 +350,8 @@ class HTTP11UpgradeStream(NetworkStream):
     ) -> NetworkStream:
         return self._stream.start_tls(ssl_context, server_hostname, timeout)
 
-    def get_extra_info(self, info: str) -> typing.Any:
+    def get_extra_info(self, info: str) -> Any:
         return self._stream.get_extra_info(info)
+
+
+HTTP11Connection.__module__ = "httpcore2"

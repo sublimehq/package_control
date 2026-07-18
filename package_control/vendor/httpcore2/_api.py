@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import contextlib
-import typing
+from collections.abc import Generator, Iterator
 
-from ._models import URL, Extensions, HeaderTypes, Response
+from ._models import URL, Response
 from ._sync.connection_pool import ConnectionPool
+from ._types import Extensions, HeaderTypes
 
 
 def request(
@@ -12,7 +13,7 @@ def request(
     url: URL | bytes | str,
     *,
     headers: HeaderTypes = None,
-    content: bytes | typing.Iterator[bytes] | None = None,
+    content: bytes | Iterator[bytes] | None = None,
     extensions: Extensions | None = None,
 ) -> Response:
     """
@@ -53,9 +54,9 @@ def stream(
     url: URL | bytes | str,
     *,
     headers: HeaderTypes = None,
-    content: bytes | typing.Iterator[bytes] | None = None,
+    content: bytes | Iterator[bytes] | None = None,
     extensions: Extensions | None = None,
-) -> typing.Iterator[Response]:
+) -> Generator[Response]:
     """
     Sends an HTTP request, returning the response within a content manager.
 
@@ -92,3 +93,7 @@ def stream(
             extensions=extensions,
         ) as response:
             yield response
+
+
+request.__module__ = "httpcore2"
+stream.__module__ = "httpcore2"
