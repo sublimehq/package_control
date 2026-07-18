@@ -1,11 +1,12 @@
+import asyncio
 import datetime
 import json
 import os
-import threading
 import time
 import traceback
 
 import sublime
+import sublime_aio
 
 from . import sys_path
 from .activity_indicator import ActivityIndicator
@@ -68,7 +69,7 @@ class UpdateStrategy:
     def __init__(self, notification=update_notification):
         self.notification = notification
 
-    def run(self, runner, progress):
+    async def run(self, runner, progress):
         """
         Process available updates
 
@@ -95,20 +96,20 @@ class InstallUpdates(UpdateStrategy):
     Upgrades all libraries and packages
     """
 
-    def run(self, runner, progress):
+    async def run(self, runner, progress):
         self.notification.clear()
 
         # upgrade existing libraries
         manager = runner.manager
-        required_libraries = manager.find_required_libraries()
-        missing_libraries = manager.find_missing_libraries(required_libraries=required_libraries)
-        manager.install_libraries(libraries=required_libraries - missing_libraries, fail_early=False)
+        required_libraries = await manager.find_required_libraries()
+        missing_libraries = await manager.find_missing_libraries(required_libraries=required_libraries)
+        await manager.install_libraries(libraries=required_libraries - missing_libraries, fail_early=False)
 
         # run updater synchronously to delay any "You must restart ST" dialogues
-        return runner.upgrade_packages(
+        return await runner.upgrade_packages(
             ignore_packages=self.ignored_packages(runner),
             unattended=True,
-            progress=progress
+            progress=progress,
         )
 
 
@@ -118,11 +119,9 @@ class NotifyUpdates(UpdateStrategy):
     Only informs about available package updates, without modifying anything
     """
 
-    def run(self, runner, progress):
-        with self.notification.lock:
-            self.notification.discarded.clear()
-
-        tasks = runner.create_package_tasks(
+    async def run(self, runner, progress):
+        self.notification.discarded.clear()
+        tasks = await runner.create_package_tasks(
             actions=(runner.PULL, runner.UPGRADE),
             ignore_packages=self.ignored_packages(runner) | runner.ignored_packages()
         )
@@ -131,10 +130,8 @@ class NotifyUpdates(UpdateStrategy):
             return True
 
         # packages may have been upgraded or removed manually, while searching
-        with self.notification.lock:
-            names = [t.package_name for t in tasks if t.package_name not in self.notification.discarded]
-            self.notification.publish(names)
-
+        names = [t.package_name for t in tasks if t.package_name not in self.notification.discarded]
+        self.notification.publish(names)
         if names:
             console_write('Updates available for: %s', ', '.join(names))
 
@@ -178,7 +175,7 @@ class AutomaticUpgrader:
         self.next_run = 0
         self.current_version = int(sublime.version())
 
-    def run(self, periodic=False, last_attempt=None):
+    async def run(self, periodic=False, last_attempt=None):
         """
         Upgrade, if due.
 
@@ -198,11 +195,11 @@ class AutomaticUpgrader:
         if periodic and upgrade_frequency(settings) <= 0:
             return
 
-        self.load_last_run()
+        await sublime_aio.run_in_worker(self.load_last_run)
 
         if not self.is_due(last_attempt):
             if not periodic:
-                self.report_skipped()
+                await self.report_skipped()
             return
 
         if self.last_version not in (0, self.current_version):
@@ -213,7 +210,7 @@ class AutomaticUpgrader:
             )
 
         self.attempted = self.clock()
-        self.upgrade_packages()
+        await self.upgrade_packages()
 
     def is_due(self, last_attempt=None):
         """
@@ -238,7 +235,7 @@ class AutomaticUpgrader:
         # of being offline. Without a list to restore, a search is required.
         return not self.notification.is_known() and upgrade_mode(self.manager.settings) == NOTIFY
 
-    def report_skipped(self):
+    async def report_skipped(self):
         last_run = datetime.datetime.fromtimestamp(self.last_run)
         next_run = datetime.datetime.fromtimestamp(self.next_run)
         date_format = '%Y-%m-%d %H:%M:%S'
@@ -249,7 +246,7 @@ class AutomaticUpgrader:
             (last_run.strftime(date_format), next_run.strftime(date_format))
         )
         if isinstance(self.strategy(), NotifyUpdates):
-            self.notification.restore(self.manager.list_packages())
+            self.notification.restore(await self.manager.list_packages())
 
     def load_last_run(self):
         """
@@ -257,8 +254,8 @@ class AutomaticUpgrader:
         """
 
         try:
-            with open(os.path.join(sys_path.pc_cache_dir(), 'last_run.json')) as fobj:
-                last_run_data = json.load(fobj)
+            with open(os.path.join(sys_path.pc_cache_dir(), 'last_run.json'), 'rb') as fobj:
+                last_run_data = json.loads(fobj.read())
             self.last_run = int(last_run_data['timestamp'])
             self.last_version = int(last_run_data['st_version'])
         except (FileNotFoundError, ValueError, TypeError):
@@ -274,10 +271,10 @@ class AutomaticUpgrader:
         """
 
         with open(os.path.join(sys_path.pc_cache_dir(), 'last_run.json'), 'w') as fobj:
-            json.dump({
+            fobj.write(json.dumps({
                 'timestamp': int(time.time()),
                 'st_version': self.current_version
-            }, fp=fobj)
+            }))
 
     def strategy(self):
         return update_strategy_for(self.manager.settings, self.notification)
@@ -285,7 +282,7 @@ class AutomaticUpgrader:
     def create_runner(self):
         return PackageTaskRunner(self.manager, self.notification)
 
-    def upgrade_packages(self):
+    async def upgrade_packages(self):
         """
         Processes all packages that are not currently upgraded to the latest
         version, which is old enough.
@@ -293,30 +290,24 @@ class AutomaticUpgrader:
 
         policy = ReleaseAgePolicy.from_settings(self.manager.settings)
         with ActivityIndicator('Searching updates...') as progress, self.manager.restrict_releases(policy):
-            completed = self.strategy().run(self.create_runner(), progress)
+            completed = await self.strategy().run(self.create_runner(), progress)
 
         if completed:
-            self.save_last_run()
+            await sublime_aio.run_in_worker(self.save_last_run)
 
 
 class AutomaticUpgradeScheduler:
-
     """
     Runs the automatic upgrade once after start and repeats it, while ST is
     running, each time ``auto_upgrade_frequency`` hours have elapsed.
 
-    A ticker based on ``sublime.set_timeout_async`` triggers the work, which is
-    done in a worker thread to not block ST's async thread. The next tick is
-    scheduled after the work has finished, hence upgrades never overlap.
+    Both run in one task, hence upgrades never overlap.
 
-    Time is polled instead of waiting for the whole interval, as timers don't
-    advance, while the computer is suspended.
+    Time is polled instead of sleeping for the whole interval, as the latter
+    doesn't advance, while the computer is suspended.
 
     :param create_upgrader:
         A callable returning a new ``AutomaticUpgrader``
-
-    :param set_timeout:
-        A callable like ``sublime.set_timeout_async``
 
     :param poll_seconds:
         How often to ask the upgrader to run
@@ -325,36 +316,41 @@ class AutomaticUpgradeScheduler:
     def __init__(
         self,
         create_upgrader=AutomaticUpgrader,
-        set_timeout=sublime.set_timeout_async,
         poll_seconds=600,
     ):
         self.create_upgrader = create_upgrader
-        self.set_timeout = set_timeout
         self.poll_seconds = poll_seconds
         self.last_attempt = None
-        self._started = False
+        self._future = None
         self._stopped = False
+        self._wakeup = None
 
     def start(self):
         """
-        Schedule the initial upgrade, unless already started or stopped.
+        Start upgrading in background, unless already started or stopped.
+
+        :return:
+            A ``concurrent.futures.Future`` or ``None``, if stopped
         """
 
-        if self._started or self._stopped:
-            return
+        if self._stopped:
+            return None
 
-        self._started = True
-        self._schedule(False, 0)
+        if self._future is None:
+            self._future = sublime_aio.run_coroutine(self._run())
+
+        return self._future
 
     def stop(self):
         """
-        Stop scheduling for good. A running upgrade is not interrupted, as
-        upgrading Package Control itself unloads the plugin and thus stops it.
+        Stop for good. A running upgrade is not interrupted, as upgrading
+        Package Control itself unloads the plugin and thus stops it.
         """
 
         self._stopped = True
+        sublime_aio.run_coroutine(self._wake())
 
-    def check(self, periodic=True):
+    async def check(self, periodic=True):
         """
         Let a new upgrader run, if it is due
         """
@@ -362,28 +358,29 @@ class AutomaticUpgradeScheduler:
         try:
             upgrader = self.create_upgrader()
             try:
-                upgrader.run(periodic, self.last_attempt)
+                await upgrader.run(periodic, self.last_attempt)
             finally:
                 if upgrader.attempted is not None:
                     self.last_attempt = upgrader.attempted
         except Exception:
             traceback.print_exc()
 
-    def _schedule(self, periodic, delay_seconds):
-        def fire():
-            if self._stopped:
-                return None
+    async def _run(self):
+        # created here to be bound to the right event loop on python 3.8
+        self._wakeup = asyncio.Event()
 
-            thread = threading.Thread(target=self._run, args=(periodic,))
-            thread.start()
-            return thread
-
-        self.set_timeout(fire, int(delay_seconds * 1000))
-
-    def _run(self, periodic):
-        self.check(periodic)
         if not self._stopped:
-            self._schedule(True, self.poll_seconds)
+            await self.check(periodic=False)
+
+        while not self._stopped:
+            try:
+                await asyncio.wait_for(self._wakeup.wait(), self.poll_seconds)
+            except asyncio.TimeoutError:
+                await self.check()
+
+    async def _wake(self):
+        if self._wakeup:
+            self._wakeup.set()
 
 
 upgrade_scheduler = AutomaticUpgradeScheduler()

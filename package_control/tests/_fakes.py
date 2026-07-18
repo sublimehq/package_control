@@ -2,77 +2,51 @@
 Test doubles, which keep tests away from the real Sublime Text installation.
 """
 
-import threading
-from unittest import mock
-
 from ..package_manager import PackageManager
 from ..sys_path import python_versions
 from ..package_tasks import PackageTaskRunner
 
-OLD = '2000-01-01 00:00:00'
-FRESH = '2999-01-01 00:00:00'
+OLD = "2000-01-01 00:00:00"
+FRESH = "2999-01-01 00:00:00"
 # a python version supported by the host running the tests
 PYTHON = python_versions()[-1]
 
 
-def patch_in_this_thread(target, name, replacement):
-    """
-    Like ``mock.patch.object()``, but other threads keep using the original function.
-
-    Tests are run within ST, while Package Control's own start-up clean-up may still
-    be active in background. If it e.g. looked for packages in a test's temporary
-    directory, it would find Package Control missing and re-install it over the
-    files being tested.
-    """
-
-    original = getattr(target, name)
-    owner = threading.current_thread()
-
-    def dispatch(*args, **kwargs):
-        func = replacement if threading.current_thread() is owner else original
-        return func(*args, **kwargs)
-
-    return mock.patch.object(target, name, dispatch)
-
-
 def release(version, date):
     return {
-        'version': version,
-        'date': date,
-        'url': 'https://example.com/{}.zip'.format(version),
-        'platforms': ['*'],
-        'python_versions': [PYTHON],
-        'sublime_text': '*',
+        "version": version,
+        "date": date,
+        "url": f"https://example.com/{version}.zip",
+        "platforms": ["*"],
+        "python_versions": [PYTHON],
+        "sublime_text": "*",
     }
 
 
 def package(name, *releases):
     return {
-        'name': name,
-        'description': '',
-        'homepage': '',
-        'last_modified': None,
-        'releases': list(releases),
+        "name": name,
+        "description": "",
+        "homepage": "",
+        "last_modified": None,
+        "releases": list(releases),
     }
 
 
 class FakeRegistry:
     def __init__(self, packages=(), libraries=()):
-        self.packages = {p['name']: p for p in packages}
-        self.libraries = {lib['name']: lib for lib in libraries}
+        self.packages = {p["name"]: p for p in packages}
+        self.libraries = {lib["name"]: lib for lib in libraries}
         self.unavailable_packages = set()
         self.unavailable_libraries = set()
 
-    def get_package_names(self):
-        return set(self.packages)
-
-    def get_packages(self):
+    async def get_packages(self):
         return list(self.packages.values())
 
-    def get_package(self, name):
+    async def get_package(self, name):
         return self.packages.get(name)
 
-    def get_library(self, name):
+    async def get_library(self, name):
         return self.libraries.get(name)
 
 
@@ -91,13 +65,16 @@ def fake_manager(installed=None, packages=(), libraries=(), settings=None):
     manager.registry = FakeRegistry(packages, libraries)
     manager.downloads = []
 
-    def download(name, url, sha256=None):
+    async def list_packages(*args, **kwargs):
+        return set(installed)
+
+    async def download(name, url, sha256=None):
         manager.downloads.append(url)
         return False
 
-    manager.list_packages = lambda *args, **kwargs: set(installed)
+    manager.list_packages = list_packages
     manager._download_zip_file = download
-    manager.get_metadata = lambda name: {'version': installed[name]} if name in installed else {}
+    manager.get_metadata = lambda name: {"version": installed[name]} if name in installed else {}
     manager.instantiate_upgrader = lambda name: None
     return manager
 
