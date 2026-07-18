@@ -1,45 +1,9 @@
-import calendar
-import re
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 
 from .console_write import console_write
 
 SETTING = "auto_upgrade_min_age"
-
-# Note: datetime.fromisoformat() doesn't exist in python 3.3
-DATE_PATTERN = re.compile(
-    r"^(\d{4})-(\d\d)-(\d\d)"
-    r"(?:[T ](\d\d):(\d\d)(?::(\d\d)(?:\.\d+)?)?)?"
-    r"(?:Z|([+-])(\d\d):?(\d\d))?$"
-)
-
-
-def parse_date(date):
-    """
-    :param date:
-        An ISO 8601 date string, which is in UTC unless it specifies an offset
-
-    :raises:
-        TypeError or ValueError, if the date can't be read
-
-    :return:
-        The unix timestamp
-    """
-
-    match = DATE_PATTERN.match(date)
-    if not match:
-        raise ValueError(f"Unknown date format: {date!r}")
-
-    parts = match.groups()
-    timestamp = calendar.timegm(datetime(*(int(part or 0) for part in parts[:6])).timetuple())
-
-    sign, hours, minutes = parts[6:]
-    if sign:
-        offset = int(hours) * 3600 + int(minutes) * 60
-        timestamp -= offset if sign == "+" else -offset
-
-    return timestamp
 
 
 class ReleaseAgePolicy:
@@ -74,7 +38,8 @@ class ReleaseAgePolicy:
     def is_mature(self, release):
         """
         :param release:
-            A release dict with a ``date`` key
+            A release dict with a ``date`` key, which is in UTC unless it
+            specifies an offset.
 
         :return:
             ``True``, if the release is old enough. A release of unknown age is
@@ -85,11 +50,14 @@ class ReleaseAgePolicy:
             return True
 
         try:
-            timestamp = parse_date(release["date"])
+            date = datetime.fromisoformat(release["date"])
         except (KeyError, TypeError, ValueError):
             return False
 
-        return self.clock() - timestamp >= self.min_age_hours * 3600
+        if date.tzinfo is None:
+            date = date.replace(tzinfo=timezone.utc)
+
+        return self.clock() - date.timestamp() >= self.min_age_hours * 3600
 
     def newest_mature(self, releases):
         """
@@ -119,6 +87,4 @@ class ReleaseAgePolicy:
         if not releases:
             return None
 
-        restricted = dict(info)
-        restricted["releases"] = releases
-        return restricted
+        return {**info, "releases": releases}

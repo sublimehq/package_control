@@ -2,19 +2,16 @@ from __future__ import annotations
 
 import threading
 import types
-from typing import TYPE_CHECKING
+from typing import Self
 
 from ._exceptions import PoolTimeout, map_exceptions
 from ._types import ExceptionMapping
-
-if TYPE_CHECKING:
-    from typing import Self
 
 # Our async synchronization primitives use either 'anyio' or 'trio' depending
 # on if they're running under asyncio or trio.
 
 try:
-    from .. import trio
+    import trio
 except (ImportError, NotImplementedError):  # pragma: no cover
     trio = None  # type: ignore
 
@@ -24,7 +21,7 @@ except ImportError:  # pragma: no cover
     anyio = None  # type: ignore
 
 try:
-    from .. import sniffio
+    import sniffio
 except ImportError:  # pragma: no cover
     sniffio = None  # type: ignore
 

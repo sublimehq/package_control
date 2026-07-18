@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Callable, Coroutine
+from collections.abc import Callable, Coroutine
 
 from .._models import Request, Response
 from .base import AsyncBaseTransport, BaseTransport

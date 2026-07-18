@@ -6,7 +6,7 @@ import ssl
 import time
 import types
 from collections.abc import Generator, Iterable
-from typing import TYPE_CHECKING, Any, Union
+from typing import Any, Self
 
 from ... import h11
 
@@ -24,18 +24,11 @@ from .._trace import Trace
 from .._utils import safe_iterate
 from .interfaces import ConnectionInterface
 
-if TYPE_CHECKING:
-    from typing import Self
-
 logger = logging.getLogger("httpcore2.http11")
 
 
 # A subset of `h11.Event` types supported by `_send_event`
-H11SendEvent = Union[
-    h11.Request,
-    h11.Data,
-    h11.EndOfMessage,
-]
+H11SendEvent = h11.Request | h11.Data | h11.EndOfMessage
 
 
 class HTTPConnectionState(enum.IntEnum):

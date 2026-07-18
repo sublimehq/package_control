@@ -4,7 +4,7 @@ import unittesting
 
 from .. import library
 from ..release_age import ReleaseAgePolicy
-from ._fakes import FRESH, OLD, PYTHON, fake_manager, fake_runner, package, release
+from ._fakes import FRESH, OLD, fake_manager, fake_runner, package, release
 
 DAY = ReleaseAgePolicy(24)
 
@@ -56,10 +56,11 @@ class PackageAgeTests(unittesting.AsyncTestCase):
 class LibraryAgeTests(unittesting.AsyncTestCase):
     async def install(self, installed, *releases):
         manager = fake_manager(libraries=[package("lib", *releases)])
-        lib = library.Library("lib", PYTHON)
+        lib = library.Library("lib", "3.14")
         found = InstalledLibrary(installed) if installed else None
-        with mock.patch.object(library, "find_installed", return_value=found), manager.restrict_releases(DAY):
-            result = await manager.install_library(lib)
+        with mock.patch.object(library, "find_installed", return_value=found):
+            with manager.restrict_releases(DAY):
+                result = await manager.install_library(lib)
         return result, manager.downloads
 
     async def test_young_update_is_held_back_without_error(self):

@@ -10,9 +10,9 @@ from collections.abc import (
     Iterable,
     Iterator,
 )
-from contextlib import contextmanager
-from types import AsyncGeneratorType, TracebackType
-from typing import Generic, TypeVar
+from contextlib import AbstractAsyncContextManager, aclosing, contextmanager, nullcontext
+from types import AsyncGeneratorType
+from typing import TypeVar
 
 T = TypeVar("T")
 
@@ -47,31 +47,15 @@ def is_socket_readable(sock: socket.socket | None) -> bool:
     return bool(p.poll(0))
 
 
-class _AsyncIterate(Generic[T]):
-    # Stand-in for `contextlib.aclosing()` (Python 3.10+) and the async support of
-    # `contextlib.nullcontext()` (Python 3.10+). This is deliberately not written using
-    # `@asynccontextmanager`, as that breaks when closed by a `GeneratorExit`.
-
-    def __init__(self, iterator: AsyncIterator[T]) -> None:
-        self._iterator = iterator
-
-    async def __aenter__(self) -> AsyncIterator[T]:
-        return self._iterator
-
-    async def __aexit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_value: BaseException | None,
-        traceback: TracebackType | None,
-    ) -> None:
-        if isinstance(self._iterator, AsyncGeneratorType):
-            await self._iterator.aclose()
-
-
-def safe_async_iterate(iterable_or_iterator: AsyncIterable[T] | AsyncIterator[T], /) -> _AsyncIterate[T]:
-    return _AsyncIterate(
+def safe_async_iterate(
+    iterable_or_iterator: AsyncIterable[T] | AsyncIterator[T], /
+) -> AbstractAsyncContextManager[AsyncIterator[T]]:
+    iterator = (
         iterable_or_iterator if isinstance(iterable_or_iterator, AsyncIterator) else iterable_or_iterator.__aiter__()
     )
+    if isinstance(iterator, AsyncGeneratorType):
+        return aclosing(iterator)
+    return nullcontext(iterator)
 
 
 @contextmanager

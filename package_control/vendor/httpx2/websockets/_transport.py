@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import contextlib
 import math
+from collections.abc import Awaitable, Callable, Coroutine
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, Coroutine, Dict, Tuple, cast
+from typing import Any, Self, cast
 
 from ... import anyio
 from ... import wsproto
@@ -15,11 +16,8 @@ from .._transports.asgi import ASGITransport, _ASGIApp
 from .._types import AsyncByteStream
 from ._exceptions import WebSocketDisconnect, WebSocketUpgradeError
 
-if TYPE_CHECKING:
-    from typing import Self
-
-Scope = Dict[str, Any]
-Message = Dict[str, Any]
+Scope = dict[str, Any]
+Message = dict[str, Any]
 Receive = Callable[[], Awaitable[Message]]
 Send = Callable[[Scope], Coroutine[None, None, None]]
 ASGIApp = Callable[[Scope, Receive, Send], Coroutine[None, None, None]]
@@ -280,7 +278,7 @@ class ASGIWebSocketTransport(ASGITransport):
         stream, accept_response = await self._task_group.start(self._create_asgi_websocket_async_network_stream)
         accept_response_lines = accept_response.decode("utf-8").splitlines()
         headers = [
-            cast(Tuple[str, str], line.split(": ", 1)) for line in accept_response_lines[1:] if line.strip() != ""
+            cast(tuple[str, str], line.split(": ", 1)) for line in accept_response_lines[1:] if line.strip() != ""
         ]
 
         return Response(

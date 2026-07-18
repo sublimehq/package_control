@@ -25,7 +25,6 @@ from typing import NamedTuple
 
 from .. import idna
 
-from ._compat import IPv6Address
 from ._exceptions import InvalidURL
 
 MAX_URL_LENGTH = 65536
@@ -356,9 +355,9 @@ def encode_host(host: str) -> str:
         address, percent, zone = host[1:-1].partition("%")
         # "%25" is how RFC 6874 writes the "%" before a zone, so a zone that starts with "25" needs "%2525".
         if len(zone) > 2:
-            zone = zone[2:] if zone.startswith("25") else zone
+            zone = zone.removeprefix("25")
         try:
-            IPv6Address(address + percent + zone)
+            ipaddress.IPv6Address(address + percent + zone)
         except ipaddress.AddressValueError:
             raise InvalidURL(f"Invalid IPv6 address: {host!r}")
         return address + percent + zone
@@ -493,7 +492,7 @@ def quote(string: str, safe: str) -> str:
         need to be escaped. Unreserved characters are always treated as safe.
         See: https://www.rfc-editor.org/rfc/rfc3986#section-2.3
     """
-    parts = []
+    parts: list[str] = []
     current_position = 0
     for match in re.finditer(PERCENT_ENCODED_REGEX, string):
         start_position, end_position = match.start(), match.end()

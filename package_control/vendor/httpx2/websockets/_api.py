@@ -10,7 +10,7 @@ import sys
 import threading
 from collections.abc import AsyncGenerator, Callable, Generator
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Generic, List, Literal, Union, cast
+from typing import TYPE_CHECKING, Any, Generic, Literal, Self, cast
 
 if sys.version_info >= (3, 13):
     from queue import ShutDown as QueueShutDown  # pragma: no cover
@@ -24,43 +24,13 @@ else:
 
 from ... import anyio
 from ... import wsproto
+from ... import wsproto
 from ...wsproto import utilities as ___vendorize__0
 wsproto.utilities = ___vendorize__0
 from ...anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStream
 from ...wsproto.frame_protocol import CloseReason
 
-try:
-    from ...anyio import AsyncContextManagerMixin
-except ImportError:
-
-    class AsyncContextManagerMixin:
-        """Stand-in for `anyio.AsyncContextManagerMixin`, which requires `anyio>=4.10`."""
-
-        __cm: contextlib.AbstractAsyncContextManager[Any] | None = None
-
-        async def __aenter__(self) -> Any:
-            if self.__cm is not None:
-                raise RuntimeError(f"this {self.__class__.__qualname__} has already been entered")
-            cm = self.__asynccontextmanager__()
-            value = await cm.__aenter__()
-            self.__cm = cm
-            return value
-
-        async def __aexit__(
-            self,
-            exc_type: type[BaseException] | None,
-            exc_val: BaseException | None,
-            exc_tb: TracebackType | None,
-        ) -> bool | None:
-            if self.__cm is None:
-                raise RuntimeError(f"this {self.__class__.__qualname__} has not been entered yet")
-            cm = self.__cm
-            del self.__cm
-            return await cm.__aexit__(exc_type, exc_val, exc_tb)
-
-
 from .._client import USE_CLIENT_DEFAULT
-from .._compat import nullcontext
 from .._config import (
     DEFAULT_KEEPALIVE_PING_INTERVAL_SECONDS,
     DEFAULT_KEEPALIVE_PING_TIMEOUT_SECONDS,
@@ -79,8 +49,6 @@ from ._ping import AsyncPingManager, PingManager
 from ._transport import ASGIWebSocketAsyncNetworkStream
 
 if TYPE_CHECKING:
-    from typing import Self
-
     from ...httpcore2 import AsyncNetworkStream, NetworkStream
 
     from .._client import AsyncClient, Client, UseClientDefault
@@ -643,7 +611,7 @@ class WebSocketSession:
         return data
 
 
-class AsyncWebSocketSession(AsyncContextManagerMixin):
+class AsyncWebSocketSession(anyio.AsyncContextManagerMixin):
     """
     Async context manager representing an opened WebSocket session.
 
@@ -717,7 +685,7 @@ class AsyncWebSocketSession(AsyncContextManagerMixin):
     @contextlib.asynccontextmanager
     async def __asynccontextmanager__(self) -> AsyncGenerator[AsyncWebSocketSession, None]:
         self._send_event, self._receive_event = anyio.create_memory_object_stream[
-            Union[wsproto.events.Event, HTTPXWSException]
+            wsproto.events.Event | HTTPXWSException
         ]()
         self._background_task_group = anyio.create_task_group()
 
@@ -1197,8 +1165,8 @@ class AsyncWebSocketSession(AsyncContextManagerMixin):
 
 def _join_message_fragments(fragments: list[str | bytes]) -> str | bytes:
     if isinstance(fragments[0], str):
-        return "".join(cast(List[str], fragments))
-    return b"".join(cast(List[bytes], fragments))
+        return "".join(cast(list[str], fragments))
+    return b"".join(cast(list[bytes], fragments))
 
 
 def _get_headers(
@@ -1689,7 +1657,7 @@ async def aconnect_ws(
 
         owned_client: contextlib.AbstractAsyncContextManager[AsyncClient] = AsyncClient()
     else:
-        owned_client = nullcontext(client)
+        owned_client = contextlib.nullcontext(client)
 
     async with owned_client as client:
         ws_client = AsyncWebSocketClient(

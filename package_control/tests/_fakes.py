@@ -4,12 +4,9 @@ Test doubles, which keep tests away from the real Sublime Text installation.
 
 from ..package_manager import PackageManager
 from ..package_tasks import PackageTaskRunner
-from ..sys_path import python_versions
 
 OLD = "2000-01-01 00:00:00"
 FRESH = "2999-01-01 00:00:00"
-# a python version supported by the host running the tests
-PYTHON = python_versions()[-1]
 
 
 def release(version, date):
@@ -18,7 +15,7 @@ def release(version, date):
         "date": date,
         "url": f"https://example.com/{version}.zip",
         "platforms": ["*"],
-        "python_versions": [PYTHON],
+        "python_versions": ["3.14"],
         "sublime_text": "*",
     }
 

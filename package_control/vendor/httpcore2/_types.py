@@ -2,19 +2,16 @@
 Type definitions for type checking purposes.
 """
 
-from typing import Any, Mapping, MutableMapping, Sequence, Tuple, Type, Union
+from collections.abc import Mapping, MutableMapping, Sequence
+from typing import Any
 
-ByteOrStr = Union[bytes, str]
-HeadersAsSequence = Sequence[Tuple[ByteOrStr, ByteOrStr]]
+ByteOrStr = bytes | str
+HeadersAsSequence = Sequence[tuple[ByteOrStr, ByteOrStr]]
 HeadersAsMapping = Mapping[ByteOrStr, ByteOrStr]
-HeaderTypes = Union[HeadersAsSequence, HeadersAsMapping, None]
+HeaderTypes = HeadersAsSequence | HeadersAsMapping | None
 
 Extensions = MutableMapping[str, Any]
 
-ExceptionMapping = Mapping[Type[Exception], Type[Exception]]
+ExceptionMapping = Mapping[type[Exception], type[Exception]]
 
-SOCKET_OPTION = Union[
-    Tuple[int, int, int],
-    Tuple[int, int, Union[bytes, bytearray]],
-    Tuple[int, int, None, int],
-]
+SOCKET_OPTION = tuple[int, int, int] | tuple[int, int, bytes | bytearray] | tuple[int, int, None, int]

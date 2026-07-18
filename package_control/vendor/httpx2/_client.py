@@ -4,11 +4,11 @@ import datetime
 import enum
 import logging
 import time
-from .. import warnings
-from collections.abc import AsyncGenerator, AsyncIterator, Generator, Iterator, Mapping
+import warnings
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager, suppress
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Self
 
 from .__version__ import __version__
 from ._auth import Auth, BasicAuth, FunctionAuth
@@ -57,7 +57,6 @@ from ._utils import URLPattern, get_environment_proxies
 
 if TYPE_CHECKING:
     import ssl  # pragma: no cover
-    from typing import Self
 
     from .websockets._api import AsyncWebSocketSession, WebSocketSession
 

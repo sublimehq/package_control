@@ -316,7 +316,7 @@ class AutomaticUpgradeScheduler:
         self.last_attempt = None
         self._future = None
         self._stopped = False
-        self._wakeup = None
+        self._wakeup = asyncio.Event()
 
     def start(self):
         """
@@ -359,21 +359,17 @@ class AutomaticUpgradeScheduler:
             traceback.print_exc()
 
     async def _run(self):
-        # created here to be bound to the right event loop on python 3.8
-        self._wakeup = asyncio.Event()
-
         if not self._stopped:
             await self.check(periodic=False)
 
         while not self._stopped:
             try:
                 await asyncio.wait_for(self._wakeup.wait(), self.poll_seconds)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 await self.check()
 
     async def _wake(self):
-        if self._wakeup:
-            self._wakeup.set()
+        self._wakeup.set()
 
 
 upgrade_scheduler = AutomaticUpgradeScheduler()

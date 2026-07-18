@@ -6,8 +6,8 @@ import unittesting
 
 from .. import automatic_upgrader, package_cleanup, update_notification
 from ..automatic_upgrader import (
-    AutomaticUpgrader,
     AutomaticUpgradeScheduler,
+    AutomaticUpgrader,
     InstallUpdates,
     NotifyUpdates,
     update_strategy_for,
@@ -220,9 +220,11 @@ class UpdateStrategyTests(NotificationTestCase):
             cleanup.manager.install_package = install_package
             cleanup.notification = self.notification
             self.notification.publish(["a", "b"])
-            with mock.patch.object(package_cleanup.sys_path, "packages_path", lambda: tmp), \
-                    mock.patch.object(package_cleanup.sys_path, "installed_packages_path", lambda: tmp), \
-                    mock.patch.object(package_cleanup, "clear_directory", lambda path: True):
+            with (
+                mock.patch.object(package_cleanup.sys_path, "packages_path", lambda: tmp),
+                mock.patch.object(package_cleanup.sys_path, "installed_packages_path", lambda: tmp),
+                mock.patch.object(package_cleanup, "clear_directory", lambda path: True),
+            ):
                 await cleanup.cleanup_pending_packages()
         self.assertEqual({"b"}, PendingUpdates(self.path).load())
 

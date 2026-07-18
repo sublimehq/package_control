@@ -5,7 +5,7 @@ import logging
 import ssl
 import types
 from collections.abc import Iterable, Iterator
-from typing import TYPE_CHECKING
+from typing import Self
 
 from .._backends.auto import AutoBackend
 from .._backends.base import AsyncNetworkBackend, AsyncNetworkStream
@@ -17,9 +17,6 @@ from .._trace import Trace
 from .._types import SOCKET_OPTION
 from .http11 import AsyncHTTP11Connection
 from .interfaces import AsyncConnectionInterface
-
-if TYPE_CHECKING:
-    from typing import Self
 
 RETRIES_BACKOFF_FACTOR = 0.5  # 0s, 0.5s, 1s, 2s, 4s, etc.
 

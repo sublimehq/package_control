@@ -1,18 +1,34 @@
 from __future__ import annotations
 
+__all__ = (
+    "TextConnectable",
+    "TextReceiveStream",
+    "TextSendStream",
+    "TextStream",
+)
+
 import codecs
+import sys
 from collections.abc import Callable, Mapping
 from dataclasses import InitVar, dataclass, field
 from typing import Any
 
+from .._core._exceptions import EndOfStream
 from ..abc import (
     AnyByteReceiveStream,
     AnyByteSendStream,
     AnyByteStream,
+    AnyByteStreamConnectable,
     ObjectReceiveStream,
     ObjectSendStream,
     ObjectStream,
+    ObjectStreamConnectable,
 )
+
+if sys.version_info >= (3, 12):
+    from typing import override
+else:
+    from ...typing_extensions import override
 
 
 @dataclass(eq=False)
@@ -44,8 +60,19 @@ class TextReceiveStream(ObjectReceiveStream[str]):
 
     async def receive(self) -> str:
         while True:
-            chunk = await self.transport_stream.receive()
-            decoded = self._decoder.decode(chunk)
+            try:
+                chunk = await self.transport_stream.receive()
+            except EndOfStream:
+                try:
+                    decoded = self._decoder.decode(b"", final=True)
+                finally:
+                    self._decoder.reset()
+
+                if not decoded:
+                    raise
+            else:
+                decoded = self._decoder.decode(chunk)
+
             if decoded:
                 return decoded
 
@@ -76,13 +103,14 @@ class TextSendStream(ObjectSendStream[str]):
     transport_stream: AnyByteSendStream
     encoding: InitVar[str] = "utf-8"
     errors: str = "strict"
-    _encoder: Callable[..., tuple[bytes, int]] = field(init=False)
+    _encoder: codecs.IncrementalEncoder = field(init=False)
 
     def __post_init__(self, encoding: str) -> None:
-        self._encoder = codecs.getencoder(encoding)
+        encoder_class = codecs.getincrementalencoder(encoding)
+        self._encoder = encoder_class(errors=self.errors)
 
     async def send(self, item: str) -> None:
-        encoded = self._encoder(item, self.errors)[0]
+        encoded = self._encoder.encode(item)
         await self.transport_stream.send(encoded)
 
     async def aclose(self) -> None:
@@ -145,3 +173,17 @@ class TextStream(ObjectStream[str]):
             **self._send_stream.extra_attributes,
             **self._receive_stream.extra_attributes,
         }
+
+
+class TextConnectable(ObjectStreamConnectable[str]):
+    def __init__(self, connectable: AnyByteStreamConnectable):
+        """
+        :param connectable: the bytestream endpoint to wrap
+
+        """
+        self.connectable = connectable
+
+    @override
+    async def connect(self) -> TextStream:
+        stream = await self.connectable.connect()
+        return TextStream(stream)

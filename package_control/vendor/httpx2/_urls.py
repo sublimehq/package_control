@@ -1,17 +1,19 @@
 from __future__ import annotations
 
+import ipaddress
 import sys
-from collections.abc import ItemsView, Iterator, KeysView, ValuesView
+from collections.abc import ItemsView, Iterator, KeysView, Mapping, ValuesView
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any
 from urllib.parse import parse_qs, unquote, urlencode
+
+from .. import idna
 
 if sys.version_info >= (3, 13):
     from warnings import deprecated  # pragma: no cover
 else:
     from ..typing_extensions import deprecated  # pragma: no cover
 
-from ._compat import IPv6Address, idna_decode
 from ._exceptions import HTTPXDeprecationWarning
 from ._types import QueryParamTypes
 from ._urlparse import urlparse
@@ -196,7 +198,7 @@ class URL:
         host: str = self._uri_reference.host
 
         if "xn--" in host:
-            host = idna_decode(host)
+            host = idna.decode(host, display=True)
 
         return host
 
@@ -435,7 +437,7 @@ _ORIGIN_DEFAULT_PORTS = {
 }
 
 
-@dataclass(frozen=True, init=False)
+@dataclass(frozen=True, slots=True, init=False)
 class Origin:
     """
     The scheme, host, and effective port of a URL.
@@ -460,7 +462,7 @@ class Origin:
         if b":" in url.raw_host:
             # IPv6 addresses may have multiple equivalent string forms. Store
             # their canonical compressed form so origin equality is numeric.
-            host = str(IPv6Address(url.raw_host.decode("ascii")))
+            host = str(ipaddress.IPv6Address(url.raw_host.decode("ascii")))
 
         port = url.port
         if port is None:

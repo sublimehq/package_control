@@ -7,7 +7,6 @@ from re import Pattern
 from typing import TYPE_CHECKING, Any
 from urllib.request import getproxies
 
-from ._compat import IPv6Address, ip_address
 from ._exceptions import InvalidURL
 from ._types import AnyStr, PrimitiveData
 from ._urlparse import format_host
@@ -196,7 +195,7 @@ class URLPattern:
 
         url = URL(pattern)
         self.network = None
-        prefix = url.path[1:] if url.path.startswith("/") else url.path
+        prefix = url.path.removeprefix("/")
         if prefix and (is_ipv4_hostname(url.host) or is_ipv6_hostname(url.host)):
             # A CIDR-style host, e.g. "all://192.168.0.0/16" or "all://[::1]/64".
             host = f"[{url.host}]" if ":" in url.host else url.host
@@ -233,7 +232,7 @@ class URLPattern:
             return False
         if self.network is not None:
             try:
-                other_address = ip_address(other.host)
+                other_address = ipaddress.ip_address(other.host)
             except ValueError:
                 return False
             if other_address not in self.network:
@@ -282,7 +281,7 @@ def is_ipv4_hostname(hostname: str) -> bool:
 
 def is_ipv6_hostname(hostname: str) -> bool:
     try:
-        IPv6Address(hostname.split("/")[0])
+        ipaddress.IPv6Address(hostname.split("/")[0])
     except Exception:
         return False
     return True

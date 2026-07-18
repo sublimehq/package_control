@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import codecs
+import contextlib
 import datetime
 import email.message
 import json as jsonlib
@@ -16,10 +17,11 @@ from collections.abc import (
     Iterator,
     KeysView,
     Mapping,
+    MutableMapping,
     ValuesView,
 )
 from http.cookiejar import Cookie, CookieJar
-from typing import TYPE_CHECKING, Any, MutableMapping, TypeVar, overload
+from typing import Any, Self, TypeVar, overload
 
 from ._content import ByteStream, UnattachedStream, encode_request, encode_response
 from ._cookies import MAX_PATH_LENGTH, IndexedCookieJar
@@ -61,9 +63,6 @@ from ._types import (
 )
 from ._urls import URL, host_header
 from ._utils import to_bytes_or_str, to_str
-
-if TYPE_CHECKING:
-    from typing import Self
 
 __all__ = ["Cookies", "Headers", "Request", "Response"]
 
@@ -287,7 +286,7 @@ class Headers(MutableMapping[str, str]):
         if not split_commas:
             return values
 
-        split_values = []
+        split_values: list[str] = []
         for value in values:
             split_values.extend([item.strip() for item in value.split(",")])
         return split_values
@@ -988,15 +987,11 @@ class Response:
         Read and return the response content.
         """
         if not hasattr(self, "_content"):
-            parts = self.aiter_bytes()
-            try:
+            async with contextlib.aclosing(self.aiter_bytes()) as parts:
                 self._content = b"".join([part async for part in parts])
-            finally:
-                if isinstance(parts, AsyncGenerator):
-                    await parts.aclose()
         return self._content
 
-    async def aiter_bytes(self, chunk_size: int | None = None) -> AsyncIterator[bytes]:
+    async def aiter_bytes(self, chunk_size: int | None = None) -> AsyncGenerator[bytes, None]:
         """
         A byte-iterator over the decoded response content.
         This allows us to handle gzip, deflate, brotli, and zstd encoded responses.
@@ -1079,7 +1074,7 @@ class Response:
             for line in line_decoder.flush():
                 yield line
 
-    async def aiter_raw(self, chunk_size: int | None = None) -> AsyncIterator[bytes]:
+    async def aiter_raw(self, chunk_size: int | None = None) -> AsyncGenerator[bytes, None]:
         """
         A byte-iterator over the raw response content.
         """
@@ -1253,7 +1248,7 @@ class Cookies(MutableMapping[str, str]):
         Delete all cookies. Optionally include a domain and path in
         order to only delete a subset of all the cookies.
         """
-        args = []
+        args: list[str] = []
         if domain is not None:
             args.append(domain)
         if path is not None:
@@ -1316,9 +1311,9 @@ class Cookies(MutableMapping[str, str]):
             )
             self.request = request
 
-        def add_unredirected_header(self, key: str, value: str) -> None:
-            super().add_unredirected_header(key, value)
-            self.request.headers[key] = value
+        def add_unredirected_header(self, key: str, val: str) -> None:
+            super().add_unredirected_header(key, val)
+            self.request.headers[key] = val
 
     class _CookieCompatResponse:
         """
