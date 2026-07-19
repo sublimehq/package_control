@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, unquote, urlencode
 if sys.version_info >= (3, 13):
     from warnings import deprecated  # pragma: no cover
 else:
-    from typing_extensions import deprecated  # pragma: no cover
+    from ..typing_extensions import deprecated  # pragma: no cover
 
 from ._compat import IPv6Address, idna_decode
 from ._exceptions import HTTPXDeprecationWarning

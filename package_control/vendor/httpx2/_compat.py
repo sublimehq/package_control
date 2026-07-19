@@ -10,7 +10,7 @@ import ipaddress
 import sys
 import typing
 
-import idna
+from .. import idna
 
 T = typing.TypeVar("T")
 

@@ -8,7 +8,7 @@ import types
 from collections.abc import Generator, Iterable
 from typing import TYPE_CHECKING, Any, Union
 
-import h11
+from ... import h11
 
 from .._backends.base import NetworkStream
 from .._exceptions import (

@@ -14,17 +14,17 @@ if TYPE_CHECKING:
 # on if they're running under asyncio or trio.
 
 try:
-    import trio
+    from .. import trio
 except (ImportError, NotImplementedError):  # pragma: no cover
     trio = None  # type: ignore
 
 try:
-    import anyio
+    from .. import anyio
 except ImportError:  # pragma: no cover
     anyio = None  # type: ignore
 
 try:
-    import sniffio
+    from .. import sniffio
 except ImportError:  # pragma: no cover
     sniffio = None  # type: ignore
 

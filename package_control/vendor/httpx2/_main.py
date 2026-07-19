@@ -21,7 +21,7 @@ from ._models import Response
 from ._status_codes import codes
 
 if TYPE_CHECKING:
-    import httpcore2  # pragma: no cover
+    from .. import httpcore2
 
 
 def print_help() -> None:

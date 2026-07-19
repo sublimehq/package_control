@@ -4,9 +4,15 @@ import ssl
 from collections.abc import Iterable
 from typing import Any
 
-import anyio
-import anyio.abc
-import anyio.streams.tls
+from ... import anyio
+from ... import anyio
+from ...anyio import abc as ___vendorize__0
+anyio.abc = ___vendorize__0
+from ... import anyio
+from ...anyio import streams as ___vendorize__0
+anyio.streams = ___vendorize__0
+from ...anyio.streams import tls as ___vendorize__1
+anyio.streams.tls = ___vendorize__1
 
 from .._exceptions import (
     ConnectError,

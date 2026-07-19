@@ -23,7 +23,7 @@ import re
 from functools import lru_cache
 from typing import NamedTuple
 
-import idna
+from .. import idna
 
 from ._compat import IPv6Address
 from ._exceptions import InvalidURL

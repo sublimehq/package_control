@@ -5,10 +5,10 @@ import math
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Coroutine, Dict, Tuple, cast
 
-import anyio
-import wsproto
-from anyio.streams.stapled import StapledObjectStream
-from wsproto.frame_protocol import CloseReason
+from ... import anyio
+from ... import wsproto
+from ...anyio.streams.stapled import StapledObjectStream
+from ...wsproto.frame_protocol import CloseReason
 
 from .._models import Request, Response
 from .._transports.asgi import ASGITransport, _ASGIApp
@@ -109,7 +109,7 @@ class ASGIWebSocketAsyncNetworkStream:
         return await self._exit_stack.__aexit__(exc_type, exc_val, exc_tb)
 
     async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
-        import httpcore2
+        from ... import httpcore2
 
         try:
             message: Message = await self.receive(timeout=timeout)
