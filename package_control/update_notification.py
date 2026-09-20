@@ -197,7 +197,7 @@ class UpdateNotification:
         num = len(self._names)
         if num:
             plural = "s" if num != 1 else ""
-            self.status_bar.show('{} package update{} available'.format(num, plural))
+            self.status_bar.show(f'{num} package update{plural} available')
         else:
             self.status_bar.show(None)
 

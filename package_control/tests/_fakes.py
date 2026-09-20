@@ -3,8 +3,8 @@ Test doubles, which keep tests away from the real Sublime Text installation.
 """
 
 from ..package_manager import PackageManager
-from ..sys_path import python_versions
 from ..package_tasks import PackageTaskRunner
+from ..sys_path import python_versions
 
 OLD = "2000-01-01 00:00:00"
 FRESH = "2999-01-01 00:00:00"

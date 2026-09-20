@@ -29,7 +29,7 @@ def parse_date(date):
 
     match = DATE_PATTERN.match(date)
     if not match:
-        raise ValueError('Unknown date format: {!r}'.format(date))
+        raise ValueError(f'Unknown date format: {date!r}')
 
     parts = match.groups()
     timestamp = calendar.timegm(datetime(*(int(part or 0) for part in parts[:6])).timetuple())

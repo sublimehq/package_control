@@ -1,0 +1,19 @@
+[tool.ruff]
+exclude = [
+    "pep508.py",
+    "vendor",
+    "stubs"
+]
+line-length = 110
+target-version = "py38"
+
+[tool.ruff.lint]
+# select = [...]  # See the Default Rules page for the full listing.
+ignore = [
+    # Async functions should not open files with blocking methods like `open`
+    "ASYNC230",
+    # Do not catch blind exception: `Exception`
+    "BLE001",
+    # Mutable default value for class attribute
+    "RUF012"
+]

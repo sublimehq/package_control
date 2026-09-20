@@ -38,7 +38,7 @@ jobs:
         st-version:
           - 4
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: SublimeText/UnitTesting/actions/setup@v1
         with:
           package-name: Package Control
@@ -69,14 +69,13 @@ jobs:
 
   lint:
     name: Check Code Style
-    # Python 3.8 is not available on Ubuntu 26.04+
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          python-version: '3.8'
+          python-version: '3.14'
       - name: Install dependencies
-        run: pip install -U flake8
+        run: pip install --disable-pip-version-check --no-color -U ruff
       - name: Run linter
-        run: flake8
+        run: ruff check .

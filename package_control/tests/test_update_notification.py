@@ -6,8 +6,8 @@ import unittesting
 
 from .. import automatic_upgrader, package_cleanup, update_notification
 from ..automatic_upgrader import (
-    AutomaticUpgradeScheduler,
     AutomaticUpgrader,
+    AutomaticUpgradeScheduler,
     InstallUpdates,
     NotifyUpdates,
     update_strategy_for,
