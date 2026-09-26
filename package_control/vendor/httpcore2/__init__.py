@@ -1,5 +1,3 @@
-from importlib.metadata import version
-
 from ._api import request, stream
 from ._async import (
     AsyncConnectionInterface,
@@ -133,4 +131,4 @@ __all__ = [  # noqa: RUF022
     "WriteError",
 ]
 
-__version__ = version("httpcore2")
+__version__ = "2.18.1"
