@@ -5,13 +5,13 @@ from datetime import datetime
 
 from .console_write import console_write
 
-SETTING = 'auto_upgrade_min_age'
+SETTING = "auto_upgrade_min_age"
 
 # Note: datetime.fromisoformat() doesn't exist in python 3.3
 DATE_PATTERN = re.compile(
-    r'^(\d{4})-(\d\d)-(\d\d)'
-    r'(?:[T ](\d\d):(\d\d)(?::(\d\d)(?:\.\d+)?)?)?'
-    r'(?:Z|([+-])(\d\d):?(\d\d))?$'
+    r"^(\d{4})-(\d\d)-(\d\d)"
+    r"(?:[T ](\d\d):(\d\d)(?::(\d\d)(?:\.\d+)?)?)?"
+    r"(?:Z|([+-])(\d\d):?(\d\d))?$"
 )
 
 
@@ -29,7 +29,7 @@ def parse_date(date):
 
     match = DATE_PATTERN.match(date)
     if not match:
-        raise ValueError(f'Unknown date format: {date!r}')
+        raise ValueError(f"Unknown date format: {date!r}")
 
     parts = match.groups()
     timestamp = calendar.timegm(datetime(*(int(part or 0) for part in parts[:6])).timetuple())
@@ -37,7 +37,7 @@ def parse_date(date):
     sign, hours, minutes = parts[6:]
     if sign:
         offset = int(hours) * 3600 + int(minutes) * 60
-        timestamp -= offset if sign == '+' else -offset
+        timestamp -= offset if sign == "+" else -offset
 
     return timestamp
 
@@ -64,10 +64,10 @@ class ReleaseAgePolicy:
             return cls(int(value))
         except (TypeError, ValueError):
             console_write(
-                '''
+                """
                 Ignoring setting "%s", as %r is not a number of hours
-                ''',
-                (SETTING, value)
+                """,
+                (SETTING, value),
             )
             return cls()
 
@@ -85,7 +85,7 @@ class ReleaseAgePolicy:
             return True
 
         try:
-            timestamp = parse_date(release['date'])
+            timestamp = parse_date(release["date"])
         except (KeyError, TypeError, ValueError):
             return False
 
@@ -115,10 +115,10 @@ class ReleaseAgePolicy:
         if not self.min_age_hours:
             return info
 
-        releases = list(filter(self.is_mature, info['releases']))
+        releases = list(filter(self.is_mature, info["releases"]))
         if not releases:
             return None
 
         restricted = dict(info)
-        restricted['releases'] = releases
+        restricted["releases"] = releases
         return restricted

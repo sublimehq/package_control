@@ -2,7 +2,8 @@
 exclude = [
     "pep508.py",
     "vendor",
-    "stubs"
+    "stubs",
+    "tests"
 ]
 line-length = 110
 target-version = "py38"

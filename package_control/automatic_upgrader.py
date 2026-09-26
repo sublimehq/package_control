@@ -17,9 +17,9 @@ from .release_age import ReleaseAgePolicy
 from .settings import load_list_setting
 from .update_notification import update_notification
 
-DISABLED = 'disabled'
-INSTALL = 'install'
-NOTIFY = 'notify'
+DISABLED = "disabled"
+INSTALL = "install"
+NOTIFY = "notify"
 
 
 def upgrade_mode(settings):
@@ -30,17 +30,17 @@ def upgrade_mode(settings):
         ``DISABLED``, ``NOTIFY`` or ``INSTALL``
     """
 
-    value = settings.get('auto_upgrade')
+    value = settings.get("auto_upgrade")
     if value is None or value is False or value == DISABLED:
         return DISABLED
     if value is True or value == INSTALL:
         return INSTALL
     if value != NOTIFY:
         console_write(
-            '''
+            """
             Unknown value %r of setting "auto_upgrade", only informing about updates
-            ''',
-            (value,)
+            """,
+            (value,),
         )
     return NOTIFY
 
@@ -52,13 +52,12 @@ def upgrade_frequency(settings):
     """
 
     try:
-        return int(settings.get('auto_upgrade_frequency', 24))
+        return int(settings.get("auto_upgrade_frequency", 24))
     except Exception:
         return 24
 
 
 class UpdateStrategy:
-
     """
     Base class of all strategies
 
@@ -87,11 +86,10 @@ class UpdateStrategy:
         raise NotImplementedError
 
     def ignored_packages(self, runner):
-        return load_list_setting(runner.manager.settings, 'auto_upgrade_ignore')
+        return load_list_setting(runner.manager.settings, "auto_upgrade_ignore")
 
 
 class InstallUpdates(UpdateStrategy):
-
     """
     Upgrades all libraries and packages
     """
@@ -114,7 +112,6 @@ class InstallUpdates(UpdateStrategy):
 
 
 class NotifyUpdates(UpdateStrategy):
-
     """
     Only informs about available package updates, without modifying anything
     """
@@ -123,7 +120,7 @@ class NotifyUpdates(UpdateStrategy):
         self.notification.discarded.clear()
         tasks = await runner.create_package_tasks(
             actions=(runner.PULL, runner.UPGRADE),
-            ignore_packages=self.ignored_packages(runner) | runner.ignored_packages()
+            ignore_packages=self.ignored_packages(runner) | runner.ignored_packages(),
         )
         # no packages available, most likely a connection error
         if tasks is False:
@@ -133,7 +130,7 @@ class NotifyUpdates(UpdateStrategy):
         names = [t.package_name for t in tasks if t.package_name not in self.notification.discarded]
         self.notification.publish(names)
         if names:
-            console_write('Updates available for: %s', ', '.join(names))
+            console_write("Updates available for: %s", ", ".join(names))
 
         return True
 
@@ -155,7 +152,6 @@ def update_strategy_for(settings, notification=update_notification):
 
 
 class AutomaticUpgrader:
-
     """
     Automatically checks for updated packages and installs them or informs
     about them. Controlled by the `auto_upgrade`, `auto_upgrade_ignore`,
@@ -204,9 +200,9 @@ class AutomaticUpgrader:
 
         if self.last_version not in (0, self.current_version):
             console_write(
-                '''
+                """
                 Detected Sublime Text update, looking for package updates
-                '''
+                """
             )
 
         self.attempted = self.clock()
@@ -238,12 +234,12 @@ class AutomaticUpgrader:
     async def report_skipped(self):
         last_run = datetime.datetime.fromtimestamp(self.last_run)
         next_run = datetime.datetime.fromtimestamp(self.next_run)
-        date_format = '%Y-%m-%d %H:%M:%S'
+        date_format = "%Y-%m-%d %H:%M:%S"
         console_write(
-            '''
+            """
             Skipping automatic upgrade, last run at %s, next run at %s or after
-            ''',
-            (last_run.strftime(date_format), next_run.strftime(date_format))
+            """,
+            (last_run.strftime(date_format), next_run.strftime(date_format)),
         )
         if isinstance(self.strategy(), NotifyUpdates):
             self.notification.restore(await self.manager.list_packages())
@@ -254,10 +250,10 @@ class AutomaticUpgrader:
         """
 
         try:
-            with open(os.path.join(sys_path.pc_cache_dir(), 'last_run.json'), 'rb') as fobj:
+            with open(os.path.join(sys_path.pc_cache_dir(), "last_run.json"), "rb") as fobj:
                 last_run_data = json.loads(fobj.read())
-            self.last_run = int(last_run_data['timestamp'])
-            self.last_version = int(last_run_data['st_version'])
+            self.last_run = int(last_run_data["timestamp"])
+            self.last_version = int(last_run_data["st_version"])
         except (FileNotFoundError, ValueError, TypeError):
             pass
 
@@ -270,11 +266,8 @@ class AutomaticUpgrader:
         Saves a record of when the last run was
         """
 
-        with open(os.path.join(sys_path.pc_cache_dir(), 'last_run.json'), 'w') as fobj:
-            fobj.write(json.dumps({
-                'timestamp': int(time.time()),
-                'st_version': self.current_version
-            }))
+        with open(os.path.join(sys_path.pc_cache_dir(), "last_run.json"), "w") as fobj:
+            fobj.write(json.dumps({"timestamp": int(time.time()), "st_version": self.current_version}))
 
     def strategy(self):
         return update_strategy_for(self.manager.settings, self.notification)
@@ -289,7 +282,7 @@ class AutomaticUpgrader:
         """
 
         policy = ReleaseAgePolicy.from_settings(self.manager.settings)
-        with ActivityIndicator('Searching updates...') as progress, self.manager.restrict_releases(policy):
+        with ActivityIndicator("Searching updates...") as progress, self.manager.restrict_releases(policy):
             completed = await self.strategy().run(self.create_runner(), progress)
 
         if completed:
