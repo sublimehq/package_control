@@ -1249,10 +1249,13 @@ class PackageManager:
                 )
                 return False
 
-            if not self.move_package_dir_to_backup(package_name):
+            backup_result = self.move_package_dir_to_backup(package_name)
+            if backup_result is False:
                 return False
 
-            should_retry = self._extract_zip(
+            # If the old package directory could not be removed completely,
+            # don't extract over its leftovers, but defer to next start.
+            should_retry = backup_result is None or self._extract_zip(
                 package_name,
                 package_zip,
                 common_folder,
@@ -1321,9 +1324,13 @@ class PackageManager:
             #
             # Note: move_package_dir_to_backup() already moves (and therefore removes)
             #       loosen package directory.
-            if regular_file_exists(package_name, 'package-metadata.json') \
-                    and not self.move_package_dir_to_backup(package_name):
-                return False
+            if regular_file_exists(package_name, 'package-metadata.json'):
+                backup_result = self.move_package_dir_to_backup(package_name)
+                if backup_result is False:
+                    return False
+                if backup_result is None:
+                    # remove leftovers of the unpacked package on next start
+                    create_empty_file(os.path.join(package_dir, 'package-control.cleanup'))
 
             # write archive to disk as new zipfile, to ensure modified metadata is updated
             new_package_file = package_file + '-tmp'
@@ -1630,7 +1637,10 @@ class PackageManager:
             The name of the package to back up
 
         :return:
-            If the backup succeeded
+            ``True``, if the package directory was moved to backup or does not exist.
+            ``False``, if the backup failed and the package directory was left untouched.
+            ``None``, if the backup succeeded, but the package directory could not be
+            removed completely, e.g. due to locked files.
         """
 
         package_dir = get_package_dir(package_name)
@@ -1645,7 +1655,7 @@ class PackageManager:
         try:
             # Target directory is in genral not expected to exist, but remove
             # it just in case it does, to avoid os.rename() failing.
-            delete_directory(package_backup_dir)
+            delete_directory(package_backup_dir, ignore_errors=False)
         except FileNotFoundError:
             pass
         except OSError as e:
@@ -1657,26 +1667,46 @@ class PackageManager:
             )
             return False
 
+        if is_symlink(package_dir):
+            # Symlinked packages are not backed up, just unlinked.
+            if delete_directory(package_dir):
+                return True
+            console_write(
+                '''
+                Failed to remove symlinked package directory for "%s"
+                ''',
+                package_name
+            )
+            return False
+
         try:
-            if is_symlink(package_dir):
-                delete_directory(package_dir)
-            else:
-                os.makedirs(backup_dir, exist_ok=True)
-                os.rename(package_dir, package_backup_dir)
+            os.makedirs(backup_dir, exist_ok=True)
+            os.rename(package_dir, package_backup_dir)
             return True
         except OSError:
-            try:
-                shutil.copytree(package_dir, package_backup_dir)
-                delete_directory(package_dir)
-                return True
-            except OSError as e:
-                console_write(
-                    '''
-                    Failed to backup the package directory for "%s": %s
-                    ''',
-                    (package_name, e),
-                )
+            pass
+
+        try:
+            shutil.copytree(package_dir, package_backup_dir)
+        except OSError as e:
+            console_write(
+                '''
+                Failed to backup the package directory for "%s": %s
+                ''',
+                (package_name, e),
+            )
             return False
+
+        if delete_directory(package_dir):
+            return True
+
+        console_write(
+            '''
+            Backed up the package directory for "%s", but failed to remove it completely
+            ''',
+            package_name
+        )
+        return None
 
     def prune_backup_dir(self):
         """
