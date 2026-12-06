@@ -454,7 +454,7 @@ class PackageTaskRunner(PackageDisabler):
             # If Package Control is being upgraded, just do that
             if name == 'Package Control':
                 tasks = [task]
-                disable_packages = {self.UPGRADE: [name]}
+                disable_packages = {self.UPGRADE: {name}}
                 update_completed = False
                 break
 
@@ -490,9 +490,11 @@ class PackageTaskRunner(PackageDisabler):
                     num_success += 1
                 # do not re-enable package if operation is deferred to next start
                 elif result is None:
-                    disable_packages[self.REMOVE].remove(package)
                     if package != task.available_name:
-                        disable_packages[self.INSTALL].remove(task.available_name)
+                        disable_packages[self.REMOVE].discard(package)
+                        disable_packages[self.INSTALL].discard(task.available_name)
+                    else:
+                        disable_packages[self.UPGRADE].discard(package)
 
             required_libraries = self.manager.find_required_libraries()
             self.manager.install_libraries(libraries=required_libraries, fail_early=False)
