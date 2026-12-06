@@ -762,6 +762,12 @@ class PackageManager:
 
             except OSError as e:
                 if e.errno == 5 or e.errno == 13:  # permission denied
+                    console_write(
+                        '''
+                        Unable to extract file "%s" from archive for "%s": %s
+                        ''',
+                        (source, name, e)
+                    )
                     return True
 
                 console_write(
