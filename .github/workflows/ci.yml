@@ -9,16 +9,19 @@ on:
     paths:
       - '.github/workflows/ci.yml'
       - 'package_control/**/*.py'
+  pull_request:
+    paths:
+      - '.github/workflows/ci.yml'
+      - 'package_control/**/*.py'
   workflow_dispatch:
 
-jobs:
-  cancel-previous-runs:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: styfle/cancel-workflow-action@0.13.0
+# Cancel previous runs of the same branch or pull request
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
+jobs:
   test-all:
-    needs: cancel-previous-runs
     name: UnitTests on ST${{ matrix.st-version }} ${{ matrix.os }} ${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -49,7 +52,6 @@ jobs:
           BB_PASS: ${{ secrets.BB_PASS }}
 
   lint:
-    needs: cancel-previous-runs
     name: Check Code Style
     runs-on: ubuntu-latest
     steps:
