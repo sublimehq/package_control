@@ -5,13 +5,15 @@ on:
     branches:
       - master
       - st3
-    paths:
-      - '.github/workflows/ci.yml'
-      - 'package_control/**/*.py'
+    paths-ignore:
+      - '**.md'
+      - 'messages/**'
+      - 'messages.json'
   pull_request:
-    paths:
-      - '.github/workflows/ci.yml'
-      - 'package_control/**/*.py'
+    paths-ignore:
+      - '**.md'
+      - 'messages/**'
+      - 'messages.json'
   workflow_dispatch:
 
 # Cancel previous runs of the same branch or pull request
