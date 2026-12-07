@@ -5,8 +5,6 @@ on:
     branches:
       - master
       - st3
-    tags-ignore:
-      - '**'
     paths:
       - '.github/workflows/ci.yml'
       - 'package_control/**/*.py'
