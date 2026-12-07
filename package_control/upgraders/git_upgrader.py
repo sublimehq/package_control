@@ -55,7 +55,8 @@ class GitUpgrader(VcsUpgrader):
             return False
 
         # Get the current branch name
-        res = self.execute([binary, 'symbolic-ref', '-q', 'HEAD'], self.working_copy)
+        # In detached head state `symbolic-ref -q` exits with 1 without any output.
+        res = self.execute([binary, 'symbolic-ref', '-q', 'HEAD'], self.working_copy, ignore_errors='^$')
         # Handle the detached head state
         if not res:
             return False
