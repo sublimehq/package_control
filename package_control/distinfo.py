@@ -399,7 +399,7 @@ class DistInfoDir:
         Read the .dist-info/INSTALLER file contents
 
         :returns:
-            An unicode string of of which installer was used.
+            A unicode string naming which installer was used.
         """
         try:
             with open(self.abs_path("INSTALLER"), "r", encoding="utf-8") as fobj:
