@@ -5,6 +5,7 @@ on:
     branches:
       - master
       - st3
+      - five-point-oh/**
     paths-ignore:
       - '**.md'
       - 'messages/**'
