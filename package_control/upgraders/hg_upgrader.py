@@ -49,7 +49,7 @@ class HgUpgrader(VcsUpgrader):
         """
         Updates the repository with remote changes
 
-        :return: False or error, or True on success
+        :return: False on error, or True on success
         """
 
         binary = self.retrieve_binary()
@@ -59,10 +59,11 @@ class HgUpgrader(VcsUpgrader):
         args.extend(self.update_command)
         args.append('default')
         result = self.execute(args, self.working_copy, meaningful_output=True)
-        if result is not False:
-            cache_key = self.working_copy + '.incoming'
-            set_cache(cache_key, None, 0)
+        if result is False:
+            return False
 
+        cache_key = self.working_copy + '.incoming'
+        set_cache(cache_key, None, 0)
         return True
 
     def incoming(self):

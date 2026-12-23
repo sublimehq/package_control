@@ -479,6 +479,7 @@ class PackageTaskRunner(PackageDisabler):
         time.sleep(0.7)
 
         num_success = 0
+        num_deferred = 0
 
         try:
             for task in tasks:
@@ -490,6 +491,7 @@ class PackageTaskRunner(PackageDisabler):
                     num_success += 1
                 # do not re-enable package if operation is deferred to next start
                 elif result is None:
+                    num_deferred += 1
                     if package != task.available_name:
                         disable_packages[self.REMOVE].discard(package)
                         disable_packages[self.INSTALL].discard(task.available_name)
@@ -507,11 +509,11 @@ class PackageTaskRunner(PackageDisabler):
                     message = 'Package {} successfully upgraded'.format(tasks[0].package_name)
                 console_write(message)
             else:
-                message = (
-                    '{} of {} packages successfully upgraded. '
-                    'Restart Sublime Text to attempt to upgrade the remaining ones.'
-                    .format(num_success, num_packages)
-                )
+                message = '{} of {} packages successfully upgraded. '.format(num_success, num_packages)
+                if num_deferred:
+                    message += 'Restart Sublime Text to attempt to upgrade the remaining ones.'
+                else:
+                    message += 'See console for details.'
                 console_write(message)
 
             if progress:
