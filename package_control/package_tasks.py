@@ -212,11 +212,7 @@ class PackageTaskRunner(PackageDisabler):
                 raise TypeError("Argument 'ignore_packages' must be a string, list or set!")
             ignore_packages = set(ignore_packages)
 
-        tasks = self.create_package_tasks(
-            actions=(self.PULL, self.UPGRADE),
-            include_packages=packages,
-            ignore_packages=ignore_packages | self.ignored_packages()  # don't upgrade disabled packages
-        )
+        tasks = self.find_updates(packages, ignore_packages)
         if tasks is False:
             message = 'There are no packages available for upgrade'
             console_write(message)
@@ -396,7 +392,7 @@ class PackageTaskRunner(PackageDisabler):
             for task in tasks:
                 if progress:
                     progress.set_label('Installing {}package {}'.format(package_kind, task.package_name))
-                result = self.manager.install_package(task.package_name, unattended)
+                result = self.install_package(task.package_name, unattended)
                 if result is True:
                     num_success += 1
                 # do not re-enable package if operation is deferred to next start
@@ -491,10 +487,9 @@ class PackageTaskRunner(PackageDisabler):
                 package = task.package_name
                 if progress:
                     progress.set_label('Upgrading package {}'.format(task.package_name))
-                result = self.manager.install_package(package, unattended)
+                result = self.install_package(package, unattended)
                 if result is True:
                     num_success += 1
-                    self.notification.discard({package})
                 # do not re-enable package if operation is deferred to next start
                 elif result is None:
                     if package != task.available_name:
@@ -529,6 +524,51 @@ class PackageTaskRunner(PackageDisabler):
             self.reenable_packages(disable_packages)
 
         return update_completed
+
+    def install_package(self, package_name, unattended=False):
+        """
+        Install or upgrade a single package and remove it from pending updates
+
+        :return:
+            The result of ``PackageManager.install_package()``
+        """
+
+        result = self.manager.install_package(package_name, unattended)
+        if result is True:
+            self.notification.discard({package_name})
+        return result
+
+    def find_updates(self, packages=None, ignore_packages=None):
+        """
+        Search packages, which can be upgraded. Disabled ones are ignored.
+
+        Pending updates, which are not found anymore, are removed from notification,
+        as packages may have been upgraded by other means (e.g.: ``git pull``).
+
+        :param packages:
+            A set of package names to search updates for or ``None`` for all.
+
+        :param ignore_packages:
+            A set of package names to exclude from searching.
+
+        :return:
+            A list of ``PackageInstallTask`` objects on success.
+            ``False``, if no packages are available upstream, most likely a connection error.
+        """
+
+        ignore_packages = (ignore_packages or set()) | self.ignored_packages()
+        tasks = self.create_package_tasks(
+            actions=(self.PULL, self.UPGRADE),
+            include_packages=packages,
+            ignore_packages=ignore_packages
+        )
+        if tasks is not False:
+            up_to_date = self.notification.pending - ignore_packages
+            if packages:
+                up_to_date &= packages
+            self.notification.discard(up_to_date - {task.package_name for task in tasks})
+
+        return tasks
 
     def create_package_tasks(self, actions, include_packages=None, ignore_packages=None, found_packages=None):
         """

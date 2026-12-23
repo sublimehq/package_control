@@ -292,7 +292,7 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
                         package_name
                     )
 
-                elif not self.manager.install_package(package_name, unattended=True):
+                elif not self.install_package(package_name, unattended=True):
                     create_empty_file(reinstall_file)
 
             # Convert unpacked managed package into unmanaged package,
@@ -360,7 +360,7 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
                     for package_name in sorted(migrate_packages, key=lambda s: s.lower()):
                         try:
                             progress.set_label('Migrating package {}...'.format(package_name))
-                            result = self.manager.install_package(package_name, unattended=True)
+                            result = self.install_package(package_name, unattended=True)
                             if result is True:
                                 num_success += 1
 

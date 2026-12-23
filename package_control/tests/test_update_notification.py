@@ -1,9 +1,11 @@
 import unittest
 import os
 import tempfile
+import threading
+import time
 from unittest import mock
 
-from .. import automatic_upgrader
+from .. import automatic_upgrader, package_cleanup, update_notification
 from ..automatic_upgrader import (
     AutomaticUpgradeScheduler,
     AutomaticUpgrader,
@@ -12,6 +14,7 @@ from ..automatic_upgrader import (
     update_strategy_for,
     upgrade_mode,
 )
+from ..package_cleanup import PackageCleanup
 from ..update_notification import STATUS_KEY, PendingUpdates, UpdateNotification, UpdateStatusBar
 from ._fakes import FRESH, OLD, FakeView, fake_manager, fake_runner, package, release
 
@@ -50,6 +53,45 @@ class UpdateNotificationTests(NotificationTestCase):
         self.notification.status_bar.apply(view)
         self.assertIn(STATUS_KEY, view.status)
 
+    def test_activated_views_drop_outdated_status(self):
+        # e.g. a view, which was moved to another window while status was updated
+        self.notification.publish(["a"])
+        view = FakeView()
+        self.notification.status_bar.apply(view)
+        self.notification.discard(["a"])
+        self.assertIn(STATUS_KEY, view.status)
+        self.notification.status_bar.apply(view)
+        self.assertNotIn(STATUS_KEY, view.status)
+
+    def check_status_is_removed_from_transient_views(self, st_version, window):
+        with mock.patch.object(update_notification, "ST_VERSION", st_version):
+            with mock.patch.object(update_notification.sublime, "windows", lambda: [window]):
+                notification = UpdateNotification(PendingUpdates(self.path))
+                notification.publish(["a"])
+                self.assertIsNotNone(self.status)
+                notification.discard(["a"])
+                self.assertIsNone(self.status)
+
+    def test_status_is_removed_from_transient_views(self):
+        window = mock.Mock()
+        window.views = lambda *, include_transient=False: [self.view] if include_transient else []
+        self.check_status_is_removed_from_transient_views(4081, window)
+
+    def test_status_is_removed_from_active_transient_view_in_old_builds(self):
+        # `include_transient` argument doesn't exist
+        window = mock.Mock()
+        window.views = lambda: []
+        window.active_view = lambda: self.view
+        self.check_status_is_removed_from_transient_views(4080, window)
+
+    def test_windows_without_views_in_old_builds(self):
+        window = mock.Mock()
+        window.views = lambda: []
+        window.active_view = lambda: None
+        with mock.patch.object(update_notification, "ST_VERSION", 3143):
+            with mock.patch.object(update_notification.sublime, "windows", lambda: [window]):
+                UpdateNotification(PendingUpdates(self.path)).publish(["a"])
+
     def test_discard_updates_count(self):
         self.notification.publish(["a", "b"])
         self.notification.discard(["a"])
@@ -62,6 +104,46 @@ class UpdateNotificationTests(NotificationTestCase):
         self.view.status.clear()
         self.new_notification().restore(installed={"a"})
         self.assertEqual("Package Control: 1 package update available", self.status)
+
+    def test_discard_after_restore_ignores_removed_packages(self):
+        self.notification.publish(["a", "b"])
+        notification = self.new_notification()
+        notification.restore(installed={"a"})
+        notification.discard(["a"])
+        self.assertIsNone(self.status)
+
+    def test_discard_after_cache_was_cleared(self):
+        self.notification.publish(["a", "b"])
+        os.remove(self.path)
+        self.notification.discard(["a"])
+        self.assertEqual("Package Control: 1 package update available", self.status)
+        self.assertEqual({"b"}, PendingUpdates(self.path).load())
+
+    def test_discard_displays_nothing_unless_restored(self):
+        # e.g. updates are no longer to be reported or start-up is not completed
+        self.notification.publish(["a", "b"])
+        self.view.status.clear()
+        self.new_notification().discard(["a"])
+        self.assertIsNone(self.status)
+        self.assertEqual({"b"}, PendingUpdates(self.path).load())
+
+    def test_concurrent_discards_are_not_lost(self):
+        names = [str(i) for i in range(8)]
+        self.notification.publish(names)
+        save = self.notification.store.save
+
+        def slow_save(names):
+            time.sleep(0.01)
+            save(names)
+
+        self.notification.store.save = slow_save
+        threads = [threading.Thread(target=self.notification.discard, args=[{name}]) for name in names]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(set(), PendingUpdates(self.path).load())
+        self.assertIsNone(self.status)
 
     def test_broken_store_is_empty(self):
         for content in ("{", '{"a": 1}', "5"):
@@ -118,6 +200,64 @@ class UpdateStrategyTests(NotificationTestCase):
         runner = fake_runner(fake_manager(), self.notification)
         NotifyUpdates(self.notification).run(runner, None)
         self.assertEqual({"a"}, PendingUpdates(self.path).load())
+
+    def test_notify_skips_packages_upgraded_while_searching(self):
+        manager = fake_manager(
+            installed={"a": "1.0.0", "b": "1.0.0"},
+            packages=[package(n, release("2.0.0", OLD)) for n in "ab"],
+        )
+        runner = fake_runner(manager, self.notification)
+        create_package_tasks = runner.create_package_tasks
+
+        def upgrade_meanwhile(*args, **kwargs):
+            tasks = create_package_tasks(*args, **kwargs)
+            self.notification.discard(["a"])
+            return tasks
+
+        runner.create_package_tasks = upgrade_meanwhile
+        NotifyUpdates(self.notification).run(runner, None)
+        self.assertEqual({"b"}, PendingUpdates(self.path).load())
+        # doesn't affect following searches
+        runner.create_package_tasks = create_package_tasks
+        NotifyUpdates(self.notification).run(runner, None)
+        self.assertEqual({"a", "b"}, PendingUpdates(self.path).load())
+
+    def test_manual_search_discards_packages_upgraded_by_other_means(self):
+        # "a" was upgraded without Package Control, "c" is not searched
+        for packages, expected in ((None, {"b", "c"}), ({"a"}, {"b", "c"}), ({"b"}, {"a", "b", "c"})):
+            manager = fake_manager(
+                installed={"a": "2.0.0", "b": "1.0.0", "c": "2.0.0"},
+                packages=[package(n, release("2.0.0", OLD)) for n in "abc"],
+            )
+            self.notification.publish(["a", "b", "c"])
+            runner = fake_runner(manager, self.notification)
+            runner.find_updates(packages, ignore_packages={"c"})
+            self.assertEqual(expected, PendingUpdates(self.path).load(), repr(packages))
+
+    def test_manual_search_keeps_pending_updates_when_offline(self):
+        self.notification.publish(["a"])
+        runner = fake_runner(fake_manager(), self.notification)
+        self.assertIs(False, runner.find_updates())
+        self.assertEqual({"a"}, PendingUpdates(self.path).load())
+
+    def test_completing_deferred_upgrade_discards_package(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("a", "b"):
+                os.mkdir(os.path.join(tmp, name))
+                open(os.path.join(tmp, name, "package-control.reinstall"), "w").close()
+
+            # don't create a real package manager
+            cleanup = PackageCleanup.__new__(PackageCleanup)
+            cleanup.failed_cleanup = set()
+            cleanup.manager = fake_manager()
+            cleanup.manager.install_package = lambda name, unattended=False: name == "a"
+            cleanup.notification = self.notification
+            self.notification.publish(["a", "b"])
+            with mock.patch.object(package_cleanup.sys_path, "packages_path", lambda: tmp), \
+                    mock.patch.object(package_cleanup.sys_path, "installed_packages_path", lambda: tmp), \
+                    mock.patch.object(package_cleanup, "clear_directory", lambda path: True):
+                cleanup.cleanup_pending_packages()
+        self.assertEqual({"b"}, PendingUpdates(self.path).load())
 
     def test_upgrading_discards_successful_packages_only(self):
         manager = fake_manager(

@@ -119,6 +119,9 @@ class NotifyUpdates(UpdateStrategy):
     """
 
     def run(self, runner, progress):
+        with self.notification.lock:
+            self.notification.discarded.clear()
+
         tasks = runner.create_package_tasks(
             actions=(runner.PULL, runner.UPGRADE),
             ignore_packages=self.ignored_packages(runner) | runner.ignored_packages()
@@ -127,8 +130,11 @@ class NotifyUpdates(UpdateStrategy):
         if tasks is False:
             return True
 
-        names = [task.package_name for task in tasks]
-        self.notification.publish(names)
+        # packages may have been upgraded or removed manually, while searching
+        with self.notification.lock:
+            names = [t.package_name for t in tasks if t.package_name not in self.notification.discarded]
+            self.notification.publish(names)
+
         if names:
             console_write('Updates available for: %s', ', '.join(names))
 

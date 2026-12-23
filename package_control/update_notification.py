@@ -4,12 +4,14 @@ Informs about available package updates via status bar.
 
 import json
 import os
+from threading import RLock
 
 import sublime
 import sublime_plugin
 
 from . import sys_path
 from .console_write import console_write
+from .selectors import ST_VERSION
 
 STATUS_KEY = "_package_control_updates"
 
@@ -73,7 +75,18 @@ class PendingUpdates:
 
 
 def _all_views():
-    return [view for window in sublime.windows() for view in window.views()]
+    views = []
+    for window in sublime.windows():
+        if ST_VERSION >= 4081:
+            views.extend(window.views(include_transient=True))
+        else:
+            # Transient views are not listed. If they are not active,
+            # they are updated by `UpdateStatusListener` later.
+            views.extend(window.views())
+            view = window.active_view()
+            if view:
+                views.append(view)
+    return views
 
 
 class UpdateStatusBar:
@@ -87,6 +100,8 @@ class UpdateStatusBar:
     def __init__(self, views=_all_views):
         self.views = views
         self.message = None
+        # views are activated in another thread than packages are upgraded
+        self._lock = RLock()
 
     def show(self, message):
         """
@@ -94,16 +109,21 @@ class UpdateStatusBar:
             The message to display or ``None`` to remove it
         """
 
-        self.message = message
-        for view in self.views():
-            if message:
+        with self._lock:
+            self.message = message
+            for view in self.views():
                 self.apply(view)
-            else:
-                view.erase_status(STATUS_KEY)
 
     def apply(self, view):
-        if self.message:
-            view.set_status(STATUS_KEY, self.message)
+        """
+        Display current message in a single view or remove an outdated one
+        """
+
+        with self._lock:
+            if self.message:
+                view.set_status(STATUS_KEY, self.message)
+            else:
+                view.erase_status(STATUS_KEY)
 
 
 class UpdateNotification:
@@ -114,24 +134,51 @@ class UpdateNotification:
     def __init__(self, store=None, status_bar=None):
         self.store = store or PendingUpdates()
         self.status_bar = status_bar or UpdateStatusBar()
+        self.lock = RLock()
+        """Protects pending updates, as commands and automatic upgrades run in different threads"""
+        # Displayed packages or ``None``, if nothing was published or restored, yet.
+        # The store can't be relied on, as ST's cache may be cleared at any time.
+        self._names = None
+        self.discarded = set()
+        """Names of discarded packages, which may be cleared to track an operation"""
+
+    @property
+    def pending(self):
+        """
+        A set of names of packages with available updates
+        """
+
+        with self.lock:
+            return self.store.load() if self._names is None else set(self._names)
 
     def publish(self, names):
         """
         Replace the list of packages with available updates
         """
 
-        names = set(names)
-        self.store.save(names)
-        self._show(names)
+        with self.lock:
+            self._names = set(names)
+            self.store.save(self._names)
+            self._show()
 
     def discard(self, names):
         """
         Remove packages, which no longer have an update pending
+
+        Doesn't display remaining ones, unless they have been published or restored.
         """
 
-        pending = self.store.load()
-        if pending & set(names):
-            self.publish(pending - set(names))
+        names = set(names)
+        with self.lock:
+            self.discarded |= names
+
+            pending = self.pending
+            if pending & names:
+                pending -= names
+                self.store.save(pending)
+                if self._names is not None:
+                    self._names = pending
+                    self._show()
 
     def restore(self, installed):
         """
@@ -141,7 +188,9 @@ class UpdateNotification:
             A set of names of installed packages
         """
 
-        self._show(self.store.load() & set(installed))
+        with self.lock:
+            self._names = self.store.load() & set(installed)
+            self._show()
 
     def is_known(self):
         """
@@ -155,11 +204,13 @@ class UpdateNotification:
         Display nothing and forget pending updates
         """
 
-        self.store.reset()
-        self._show(())
+        with self.lock:
+            self.store.reset()
+            self._names = set()
+            self._show()
 
-    def _show(self, names):
-        num = len(names)
+    def _show(self):
+        num = len(self._names)
         if num:
             plural = "s" if num != 1 else ""
             self.status_bar.show('Package Control: {} package update{} available'.format(num, plural))
