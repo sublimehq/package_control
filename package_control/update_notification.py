@@ -30,15 +30,27 @@ class PendingUpdates:
     def path(self):
         return self._path or os.path.join(sys_path.pc_cache_dir(), "pending_updates.json")
 
-    def load(self):
+    def _read(self):
         try:
             with open(self.path, "r", encoding="utf-8") as fobj:
                 names = json.load(fobj)
             if isinstance(names, list):
-                return {name for name in names if isinstance(name, str)}
+                return names
         except (OSError, ValueError):
             pass
-        return set()
+        return None
+
+    def is_known(self):
+        """
+        :return:
+            ``False``, if no search has stored its result, yet. That's different
+            from an empty list, which means no updates have been found.
+        """
+
+        return self._read() is not None
+
+    def load(self):
+        return {name for name in self._read() or () if isinstance(name, str)}
 
     def save(self, names):
         try:
@@ -46,6 +58,18 @@ class PendingUpdates:
                 json.dump(sorted(names), fobj)
         except OSError as e:
             console_write("Unable to save pending updates - %s", e)
+
+    def reset(self):
+        """
+        Forget everything, so pending updates are unknown
+        """
+
+        try:
+            os.remove(self.path)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            console_write("Unable to reset pending updates - %s", e)
 
 
 def _all_views():
@@ -119,8 +143,20 @@ class UpdateNotification:
 
         self._show(self.store.load() & set(installed))
 
+    def is_known(self):
+        """
+        Whether a previous run has searched for updates to display
+        """
+
+        return self.store.is_known()
+
     def clear(self):
-        self.publish(())
+        """
+        Display nothing and forget pending updates
+        """
+
+        self.store.reset()
+        self._show(())
 
     def _show(self, names):
         num = len(names)

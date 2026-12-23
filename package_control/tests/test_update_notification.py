@@ -68,6 +68,18 @@ class UpdateNotificationTests(NotificationTestCase):
             with open(self.path, "w") as fobj:
                 fobj.write(content)
             self.assertEqual(set(), PendingUpdates(self.path).load())
+            self.assertFalse(PendingUpdates(self.path).is_known())
+
+    def test_no_updates_differ_from_unknown_updates(self):
+        self.assertFalse(self.notification.is_known())
+        self.notification.publish([])
+        self.assertTrue(self.notification.is_known())
+        self.notification.publish(["a"])
+        self.notification.clear()
+        self.assertFalse(self.notification.is_known())
+        self.assertIsNone(self.status)
+        # nothing to forget
+        self.notification.clear()
 
 
 class UpdateStrategyTests(NotificationTestCase):
@@ -173,6 +185,29 @@ class AutomaticUpgraderTests(NotificationTestCase):
         self.view.status.clear()
         self.upgrader({"auto_upgrade": True}, next_run=4102444800).run()
         self.assertIsNone(self.status)
+
+    def test_searches_instead_of_skipping_if_updates_are_unknown(self):
+        packages = [package("a", release("2.0.0", OLD))]
+        # e.g. last run installed updates, before mode was changed
+        self.notification.publish(["b"])
+        self.notification.clear()
+        for mode, expected in ((True, None), ("notify", "Package Control: 1 package update available")):
+            upgrader = self.upgrader({"auto_upgrade": mode}, next_run=4102444800, packages=packages)
+            upgrader.run()
+            self.assertEqual(expected, self.status)
+            self.assertEqual([], upgrader.manager.downloads)
+
+    def test_skips_if_no_updates_were_found(self):
+        self.notification.publish([])
+        upgrader = self.upgrader({"auto_upgrade": "notify"}, next_run=4102444800)
+        upgrader.run()
+        upgrader.save_last_run.assert_not_called()
+
+    def test_unknown_updates_are_searched_once_per_interval(self):
+        upgrader = self.recording_upgrader(next_run=4102444800)
+        upgrader.manager.settings["auto_upgrade"] = "notify"
+        upgrader.run(periodic=True, last_attempt=999999)
+        self.assertEqual(0, upgrader.runs)
 
     def test_disabled_run_does_nothing(self):
         for value in (False, "disabled"):

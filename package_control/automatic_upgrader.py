@@ -225,7 +225,12 @@ class AutomaticUpgrader:
         if self.last_version not in (0, self.current_version):
             return True
 
-        return self.next_run <= now
+        if self.next_run <= now:
+            return True
+
+        # The last run may have installed updates or failed to find any, because
+        # of being offline. Without a list to restore, a search is required.
+        return not self.notification.is_known() and upgrade_mode(self.manager.settings) == NOTIFY
 
     def report_skipped(self):
         last_run = datetime.datetime.fromtimestamp(self.last_run)
