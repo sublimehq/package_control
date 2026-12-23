@@ -11,6 +11,7 @@ from .package_disabler import PackageDisabler
 from .package_manager import PackageManager
 from .package_version import PackageVersion
 from .show_error import show_message
+from .update_notification import update_notification
 
 USE_QUICK_PANEL_ITEM = hasattr(sublime, 'QuickPanelItem')
 
@@ -104,16 +105,20 @@ class PackageTaskRunner(PackageDisabler):
     Upgrade unmanaged vcs packages.
     """
 
-    def __init__(self, manager=None):
+    def __init__(self, manager=None, notification=update_notification):
         """
         Constructs a new instance.
 
         :param manager:
             An optional PackageManager object to re-use.
             If `None` or nothing is given, a new instance is created.
+
+        :param notification:
+            The ``UpdateNotification`` to inform about upgraded or removed packages.
         """
 
         self.manager = manager or PackageManager()
+        self.notification = notification
 
     def install_packages(self, packages, unattended=False, progress=None):
         """
@@ -290,6 +295,7 @@ class PackageTaskRunner(PackageDisabler):
                 result = self.manager.remove_package(package)
                 if result is True:
                     num_success += 1
+                    self.notification.discard({package})
                 # do not re-enable package if operation is deferred to next start
                 elif result is None:
                     deferred.add(package)
@@ -488,6 +494,7 @@ class PackageTaskRunner(PackageDisabler):
                 result = self.manager.install_package(package, unattended)
                 if result is True:
                     num_success += 1
+                    self.notification.discard({package})
                 # do not re-enable package if operation is deferred to next start
                 elif result is None:
                     if package != task.available_name:
@@ -595,7 +602,7 @@ class PackageTaskRunner(PackageDisabler):
                 continue
 
             # if a package was renamed, new name is to be used to lookup update info
-            update_info = self.manager.registry.get_package(package_name)
+            update_info = self.manager.get_package_update(package_name)
             if update_info is None:
                 continue
 

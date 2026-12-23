@@ -1,3 +1,4 @@
+import contextlib
 import datetime
 import hashlib
 import json
@@ -36,6 +37,7 @@ from .package_io import (
 )
 from .package_registry import PackageRegistry
 from .package_version import PackageVersion, version_sort
+from .release_age import ReleaseAgePolicy
 from .selectors import (
     get_compatible_platform,
     is_compatible_platform,
@@ -63,6 +65,9 @@ class PackageManager:
 
     lock = RLock()
 
+    release_policy = ReleaseAgePolicy()
+    """Restricts which releases are used to update packages and libraries"""
+
     def __init__(self):
         """
         Constructs a new instance.
@@ -77,6 +82,7 @@ class PackageManager:
             'auto_upgrade',
             'auto_upgrade_frequency',
             'auto_upgrade_ignore',
+            'auto_upgrade_min_age',
             'cache_length',
             'channels',
             'debug',
@@ -153,6 +159,36 @@ class PackageManager:
                 )
                 clear_cache()
             set_cache('filtered_settings', filtered_settings)
+
+    @contextlib.contextmanager
+    def restrict_releases(self, policy):
+        """
+        Temporarily apply a ``ReleaseAgePolicy`` to all updates
+        """
+
+        previous = self.release_policy
+        self.release_policy = policy
+        try:
+            yield
+        finally:
+            self.release_policy = previous
+
+    def get_package_update(self, package_name):
+        """
+        The registry record to update an installed package with
+
+        :param package_name:
+            The name of the installed package
+
+        :return:
+            A package record providing releases permitted by ``release_policy``
+            or ``None``
+        """
+
+        package = self.registry.get_package(package_name)
+        if package is None:
+            return None
+        return self.release_policy.restrict(package)
 
     def get_metadata(self, package_name):
         """
@@ -834,15 +870,17 @@ class PackageManager:
 
         release = None
         available_version = None
+        candidates = []
 
         available_library = self.registry.get_library(lib.dist_name)
         if available_library:
-            for available_release in available_library['releases']:
-                if lib.python_version in available_release['python_versions']:
-                    # first found one is latest available
-                    release = available_release
-                    available_version = pep440.PEP440Version(release['version'])
-                    break
+            candidates = [
+                r for r in available_library['releases'] if lib.python_version in r['python_versions']
+            ]
+            if candidates:
+                # first found one is latest available
+                release = candidates[0]
+                available_version = pep440.PEP440Version(release['version'])
 
         if available_version is None:
             is_unavailable = lib.name in self.registry.unavailable_libraries
@@ -873,6 +911,16 @@ class PackageManager:
                     (lib.name, lib.python_version)
                 )
             return True
+
+        if is_upgrade:
+            release = self.release_policy.newest_mature(candidates)
+            if release is None or installed_version >= pep440.PEP440Version(release['version']):
+                console_write(
+                    'Holding back update of library "%s" for Python %s, until it is old enough',
+                    (lib.name, lib.python_version)
+                )
+                return True
+            available_version = pep440.PEP440Version(release['version'])
 
         lib_path = sys_path.lib_paths()[lib.python_version]
         tmp_dir = sys_path.longpath(tempfile.mkdtemp(''))
@@ -1138,6 +1186,12 @@ class PackageManager:
                 console_write('The package "%s" is not available', package_name)
 
             return False
+
+        if is_upgrade:
+            package = self.get_package_update(package_name)
+            if package is None:
+                console_write('Holding back update of package "%s", until it is old enough', old_package_name)
+                return False
 
         package_name = package["name"]
         release = package['releases'][0]
