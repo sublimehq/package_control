@@ -77,6 +77,22 @@ class IgnoredPackagesTests(DisablerTestCase):
             self.assertEqual(['Vintage'], self.ignored)
         self.assertEqual([], self.events)
 
+    def test_nothing_to_disable(self):
+        self.pc_settings['in_process_packages'] = ['b']
+        for actions in ({}, {PackageDisabler.DISABLE: set()}, {PackageDisabler.REMOVE: set()}):
+            self.assertEqual(set(), PackageDisabler.disable_packages(actions))
+            self.assertEqual(['Vintage'], self.ignored)
+            self.assertEqual(['b'], self.in_process)
+        self.assertEqual([], self.saved_settings)
+
+    def test_several_actions(self):
+        self.preferences['ignored_packages'] = ['a', 'b', 'Vintage']
+        self.pc_settings['in_process_packages'] = ['a', 'b']
+        PackageDisabler.disable_packages({PackageDisabler.DISABLE: 'a', PackageDisabler.REMOVE: 'c'})
+        self.assertEqual(['a', 'b', 'c', 'Vintage'], self.ignored)
+        # packages disabled by user must not be enabled when starting ST
+        self.assertEqual(['b', 'c'], self.in_process)
+
     def test_temporarily_disabled_packages(self):
         for action, events in (
             (PackageDisabler.INSTALL, ['install']),
