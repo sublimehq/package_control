@@ -1,6 +1,9 @@
+import ntpath
 import sys
+import types
 import unittest
 
+from .. import sys_path
 from ..sys_path import longpath, shortpath
 from ._data_decorator import data, data_decorator
 
@@ -36,8 +39,26 @@ class UnixPathTests(unittest.TestCase):
         self.assertEqual(shortpath(input), result)
 
 
+def windows_function(name):
+    """
+    Create a copy of a ``sys_path`` function, which applies Windows' path rules on all platforms
+
+    It ensures behavior not to depend on python version, as ``ntpath`` changed over time.
+    The original function is not touched, as it is used by the running plugin.
+    """
+
+    namespace = dict(
+        vars(sys_path),
+        PREFIX="\\\\?\\",
+        UNC_PREFIX="\\\\?\\UNC\\",
+        os=types.SimpleNamespace(path=ntpath),
+    )
+    for function in (longpath, shortpath):
+        namespace[function.__name__] = types.FunctionType(function.__code__, namespace)
+    return namespace[name]
+
+
 @data_decorator
-@unittest.skipIf(sys.platform != "win32", "Relevant only on Windows")
 class WindowsPathTests(unittest.TestCase):
     @data(
         (
@@ -50,10 +71,16 @@ class WindowsPathTests(unittest.TestCase):
             # long paths unchanged
             (R"\\?\C:\folder", R"\\?\C:\folder"),
             (R"\\?\UNC\localhost\folder", R"\\?\UNC\localhost\folder"),
+            (R"\\?\Volume{1234}\folder", R"\\?\Volume{1234}\folder"),
+            (R"\\.\folder", R"\\.\folder"),
+            # long paths are normalized
+            (R"\\?\C:\folder\sub/file.txt", R"\\?\C:\folder\sub\file.txt"),
+            (R"\\?\C:\folder\.\sub//..\file.txt", R"\\?\C:\folder\file.txt"),
+            (R"\\?\UNC\localhost\folder\sub/file.txt", R"\\?\UNC\localhost\folder\sub\file.txt"),
         )
     )
     def longpath(self, input, result):
-        self.assertEqual(longpath(input), result)
+        self.assertEqual(windows_function("longpath")(input), result)
 
     @data(
         (
@@ -67,4 +94,4 @@ class WindowsPathTests(unittest.TestCase):
         )
     )
     def shortpath(self, input, result):
-        self.assertEqual(shortpath(input), result)
+        self.assertEqual(windows_function("shortpath")(input), result)

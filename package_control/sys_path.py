@@ -306,9 +306,13 @@ def longpath(path):
     :returns:
         A normalized path string
     """
+    if PREFIX:
+        # Older python versions don't normalize already prefixed paths.
+        path = shortpath(path.replace('/', '\\'))
+
     path = os.path.normpath(path)
 
-    if PREFIX and not path.startswith((PREFIX, '\\\\.\\')):
+    if PREFIX and not path.startswith('\\\\.\\'):
         if path.startswith('\\\\'):
             return UNC_PREFIX + path[2:]
         return PREFIX + path
