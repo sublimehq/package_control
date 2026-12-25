@@ -3,6 +3,7 @@ import datetime
 import hashlib
 import json
 import os
+import posixpath
 import re
 import shutil
 import tempfile
@@ -1440,7 +1441,7 @@ class PackageManager:
             persist=False
         )
 
-        self.print_messages(package_name, package_dir, is_upgrade, old_version, new_version, unattended)
+        self.print_messages(package_name, is_upgrade, old_version, new_version, unattended)
 
         if is_upgrade:
             self.record_usage(
@@ -1796,7 +1797,7 @@ class PackageManager:
             except ValueError:
                 continue
 
-    def print_messages(self, package_name, package_dir, is_upgrade, old_version, new_version, unattended):
+    def print_messages(self, package_name, is_upgrade, old_version, new_version, unattended):
         """
         Prints out package install and upgrade messages
 
@@ -1806,9 +1807,6 @@ class PackageManager:
 
         :param package_name:
             The name of the package the message is for
-
-        :param package_dir:
-            The full filesystem path to the package directory
 
         :param is_upgrade:
             If the install was actually an upgrade
@@ -1830,12 +1828,14 @@ class PackageManager:
         elif self.settings["print_messages"] == "foreground":
             unattended = False
 
-        try:
-            messages_file = os.path.join(package_dir, 'messages.json')
-            with open(messages_file, 'r', encoding='utf-8') as fobj:
-                message_info = json.load(fobj)
-        except (FileNotFoundError):
+        messages_json = read_package_file(package_name, 'messages.json', binary=True)
+        if messages_json is False:
             return
+
+        try:
+            message_info = json.loads(messages_json.decode('utf-8'))
+            if not isinstance(message_info, dict):
+                raise ValueError('not an object')
         except (ValueError):
             console_write(
                 '''
@@ -1846,16 +1846,22 @@ class PackageManager:
             return
 
         def read_message(message_path):
-            with open(sys_path.longpath(message_path), 'r', encoding='utf-8', errors='replace') as fobj:
-                return '\n  {}\n'.format(fobj.read().rstrip().replace('\n', '\n  '))
+            message = False
+            if message_path and isinstance(message_path, str):
+                # names must match exactly within archives
+                message_path = posixpath.normpath(message_path.replace('\\', '/'))
+                message = read_package_file(package_name, message_path, binary=True)
+            if message is False:
+                raise FileNotFoundError(message_path)
+            message = message.decode('utf-8', errors='replace').replace('\r\n', '\n').replace('\r', '\n')
+            return '\n  {}\n'.format(message.rstrip().replace('\n', '\n  '))
 
         output = ''
         if not is_upgrade:
             install_file = message_info.get('install')
             if install_file:
                 try:
-                    install_path = os.path.join(package_dir, install_file)
-                    output += read_message(install_path)
+                    output += read_message(install_file)
                 except (FileNotFoundError):
                     console_write(
                         '''
@@ -1878,10 +1884,9 @@ class PackageManager:
                     continue
 
                 upgrade_file = message_info.get(version)
-                upgrade_path = os.path.join(package_dir, upgrade_file)
 
                 try:
-                    output += read_message(upgrade_path)
+                    output += read_message(upgrade_file)
                 except (FileNotFoundError):
                     console_write(
                         '''
