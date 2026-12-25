@@ -21,10 +21,7 @@ class UpgradePackageCommand(sublime_plugin.ApplicationCommand):
             upgrader = PackageTaskRunner()
 
             with ActivityIndicator('Searching updates...') as progress:
-                tasks = upgrader.create_package_tasks(
-                    actions=(upgrader.PULL, upgrader.UPGRADE),
-                    ignore_packages=upgrader.ignored_packages()  # don't upgrade disabled packages
-                )
+                tasks = upgrader.find_updates()
                 if tasks is False:
                     message = 'There are no packages available for upgrade'
                     console_write(message)

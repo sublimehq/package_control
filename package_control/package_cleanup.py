@@ -6,7 +6,7 @@ import traceback
 
 from . import __version__, sys_path, text
 from .activity_indicator import ActivityIndicator
-from .automatic_upgrader import AutomaticUpgrader
+from .automatic_upgrader import upgrade_scheduler
 from .clear_directory import clear_directory, delete_directory
 from .console_write import console_write
 from .package_io import (
@@ -46,6 +46,17 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
         self.updated_libraries = False
 
     def run(self):
+        """
+        Clean up, then hand over to automatic upgrades.
+
+        The upgrader is started afterwards, so clean-up doesn't consider packages,
+        it is processing, to be pending operations.
+        """
+
+        self.cleanup()
+        upgrade_scheduler.start()
+
+    def cleanup(self):
         # This song and dance is necessary so Package Control doesn't try to clean
         # itself up, but also get properly marked as installed in the settings
         # Ensure we record the installation of Package Control itself
@@ -108,9 +119,6 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
             self.manager.cleanup_libraries()
 
         self.install_missing_libraries()
-
-        if self.manager.settings.get('auto_upgrade'):
-            AutomaticUpgrader(self.manager).run()
 
         # make sure to restore indexing state
         # note: required after Package Control upgrade
@@ -284,7 +292,7 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
                         package_name
                     )
 
-                elif not self.manager.install_package(package_name, unattended=True):
+                elif not self.install_package(package_name, unattended=True):
                     create_empty_file(reinstall_file)
 
             # Convert unpacked managed package into unmanaged package,
@@ -352,7 +360,7 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
                     for package_name in sorted(migrate_packages, key=lambda s: s.lower()):
                         try:
                             progress.set_label('Migrating package {}...'.format(package_name))
-                            result = self.manager.install_package(package_name, unattended=True)
+                            result = self.install_package(package_name, unattended=True)
                             if result is True:
                                 num_success += 1
 

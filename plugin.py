@@ -149,7 +149,9 @@ else:
 
     # Normal execution will finish setting up the package
     else:
+        from .package_control.automatic_upgrader import upgrade_scheduler
         from .package_control.commands import *  # noqa
+        from .package_control.update_notification import UpdateStatusListener  # noqa
 
         def plugin_loaded():
             """
@@ -162,3 +164,10 @@ else:
 
             from .package_control.bootstrap import bootstrap
             bootstrap()
+
+        def plugin_unloaded():
+            """
+            Don't leave background threads behind, if plugin is reloaded
+            """
+
+            upgrade_scheduler.stop()

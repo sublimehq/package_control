@@ -104,15 +104,34 @@
 	// become incompatible with either ST, OS or CPU architecture.
 	"auto_migrate": true,
 
-	// If packages should be automatically upgraded when ST starts
-	"auto_upgrade": true,
+	// If packages should be automatically upgraded.
+	// Valid values are:
+	// - true or "install": install all available package and library updates
+	// - "notify": don't modify anything, only display the number of available
+	//   package updates in the status bar
+	// - false or "disabled": don't check for updates
+	"auto_upgrade": "notify",
 
-	// The minimum frequency in hours in which to check for automatic upgrades,
-	// setting this to 0 will always check for automatic upgrades
+	// The minimum frequency in hours in which to check for automatic upgrades.
+	// Checks run when ST starts and are repeated while it is running.
+	// Setting this to 0 checks at every start only.
 	"auto_upgrade_frequency": 8,
 
 	// Packages to not auto upgrade
 	"auto_upgrade_ignore": [],
+
+	// The minimum age in hours a release must have, before the automatic
+	// upgrade installs or reports it as update of a package or library.
+	// Setting this to 0 disables the restriction. Updates, which are run
+	// manually, and new installations are not restricted.
+	//
+	// Note:
+	//    Age is determined by the release date provided by channels and
+	//    repositories. Releases without a date are considered old, but
+	//    unreadable dates are considered too young. For tag or branch based
+	//    releases this is the commit date, which authors can choose freely.
+	//    Git and Mercurial repositories are not restricted.
+	"auto_upgrade_min_age": 36,
 
 	// Timeout for downloading channels, repositories and packages. Doesn't
 	// have an effect on Windows due to a bug in WinINet.
