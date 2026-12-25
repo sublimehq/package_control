@@ -570,17 +570,19 @@ class InstalledPackagesSettingTests(SandboxTestCase):
 
 
 class MessagesTests(InstallTestCase):
+    unpack = True
+
     def messages(self, old_version=None, **files):
         """
         :return:
             The messages displayed by installing or upgrading to version 2.0.0
         """
 
+        self.manager().delete_package('a')
         self.timeouts.clear()
         if old_version:
-            self.add_unpacked('a', {}, version=old_version)
+            (self.add_unpacked if self.unpack else self.add_packed)('a', {}, version=old_version)
         contents = {
-            '.no-sublime-package': '',
             'messages.json': json.dumps({
                 'install': 'install.txt',
                 '1.0.0': '1.0.0.txt',
@@ -591,8 +593,11 @@ class MessagesTests(InstallTestCase):
         }
         for name in ('install', '1.0.0', '1.5.0', '2.0.0', '3.0.0'):
             contents[name + '.txt'] = 'message of ' + name
+        if self.unpack:
+            contents['.no-sublime-package'] = ''
         contents.update(files)
         self.assertIs(True, self.install(contents))
+        self.assertEqual(self.unpack, os.path.exists(self.package_path('a')))
         # arguments of `print_message(package_name, output, unattended)`
         return [function.args[1].split('\n') for function in self.timeouts]
 
@@ -609,6 +614,22 @@ class MessagesTests(InstallTestCase):
         self.assertEqual([], self.messages(old_version='2.0.0'))
         self.assertEqual([], self.messages(**{'messages.json': '{'}))
         self.assertEqual([], self.messages(**{'messages.json': '{"install": "missing.txt"}'}))
+
+    def test_malformed_messages_do_not_cause_install_to_fail(self):
+        for content in (b'\xff', '[]', '{"install": 1}', '{"install": null}'):
+            self.assertEqual([], self.messages(**{'messages.json': content}))
+        self.assertEqual([], self.messages(old_version='1.0.0', **{'messages.json': '{"2.0.0": null}'}))
+
+    def test_format(self):
+        for path in ('messages/a.txt', './messages/a.txt', 'messages\\\\a.txt'):
+            self.assertEqual([['', '  a', '  ', '  b\ufffd', '']], self.messages(**{
+                'messages.json': '{"install": "' + path + '"}',
+                'messages/a.txt': b'a\r\n\r\nb\xff\r\n',
+            }))
+
+
+class PackedPackageMessagesTests(MessagesTests):
+    unpack = False
 
 
 class UsageTests(InstallTestCase):
