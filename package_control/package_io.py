@@ -205,9 +205,13 @@ def get_installed_package_path(package):
     return os.path.join(sys_path.installed_packages_path(), package + '.sublime-package')
 
 
+def _get_regular_file_path(package, relative_path):
+    # Note: `/` must be replaced on Windows, as it isn't supported by paths beginning with `\\?\`.
+    return sys_path.longpath(os.path.join(get_package_dir(package), relative_path))
+
+
 def _read_regular_file(package, relative_path, binary=False):
-    package_dir = get_package_dir(package)
-    file_path = os.path.join(package_dir, relative_path)
+    file_path = _get_regular_file_path(package, relative_path)
 
     mode, encoding = ('rb', None) if binary else ('r', 'utf-8')
     with open(file_path, mode=mode, encoding=encoding) as fobj:
@@ -261,9 +265,7 @@ def _read_zip_file(package, relative_path, binary=False):
 
 
 def regular_file_exists(package, relative_path):
-    package_dir = get_package_dir(package)
-    file_path = os.path.join(package_dir, relative_path)
-    return os.path.exists(file_path)
+    return os.path.exists(_get_regular_file_path(package, relative_path))
 
 
 def zip_file_exists(package, relative_path):

@@ -17,6 +17,13 @@ class ReadPackageFileTests(SandboxTestCase):
         self.assertEqual(b'\xff', package_io.read_package_file('a', 'packed.bin', binary=True))
         self.assertEqual(b'\xfe', package_io.read_package_file('a', 'unpacked.bin', binary=True))
 
+    def test_files_in_sub_directories(self):
+        self.add_packed('packed', {'sub/a.txt': 'text'})
+        self.add_unpacked('unpacked', {'sub/a.txt': 'text'})
+        for package in ('packed', 'unpacked'):
+            self.assertTrue(package_io.package_file_exists(package, 'sub/a.txt'))
+            self.assertEqual('text', package_io.read_package_file(package, 'sub/a.txt'))
+
     def test_missing_files(self):
         self.add_packed('a', {'a.txt': ''})
         for package, file_name in (('a', 'b.txt'), ('b', 'a.txt'), ('a', None)):
