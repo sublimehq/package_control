@@ -74,16 +74,24 @@ class DecodingDownloader:
             except Exception as exc:
                 raise DownloaderException('Unable to decompress response! {}'.format(exc)) from None
         elif encoding == 'deflate':
+            # e.g. responses without content
+            if not response:
+                return response
             try:
-                decompresser = zlib.decompressobj()
-                return decompresser.decompress(response) + decompresser.flush()
-            except zlib.error:
                 try:
-                    decompresser = zlib.decompressobj(-zlib.MAX_WBITS)
-                    return decompresser.decompress(response) + decompresser.flush()
-                except Exception as exc:
-                    raise DownloaderException('Unable to decompress response! {}'.format(exc)) from None
+                    return self._inflate(response, zlib.MAX_WBITS)
+                except zlib.error:
+                    return self._inflate(response, -zlib.MAX_WBITS)
             except Exception as exc:
                 raise DownloaderException('Unable to decompress response! {}'.format(exc)) from None
 
         return response
+
+    @staticmethod
+    def _inflate(response, wbits):
+        decompresser = zlib.decompressobj(wbits)
+        content = decompresser.decompress(response) + decompresser.flush()
+        # `zlib` doesn't complain about missing data
+        if not decompresser.eof:
+            raise EOFError('Response ended before the end-of-stream marker was reached')
+        return content

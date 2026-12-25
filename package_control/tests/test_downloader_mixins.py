@@ -159,6 +159,16 @@ class DecodingDownloaderTests(unittest.TestCase):
         for encoding in (None, '', 'identity'):
             self.assertEqual(self.CONTENT, downloader.decode_response(encoding, self.CONTENT))
 
+    def test_truncated_response(self):
+        for encoding, response in self.responses():
+            for length in (len(response) // 2, len(response) - 1):
+                with self.assertRaises(DownloaderException):
+                    DecodingDownloader().decode_response(encoding, response[:length])
+
+    def test_empty_response(self):
+        for encoding in ('gzip', 'deflate', None):
+            self.assertEqual(b'', DecodingDownloader().decode_response(encoding, b''))
+
     def test_corrupt_response(self):
         for encoding in ('gzip', 'bzip2', 'deflate', 'zstd'):
             with self.assertRaises(DownloaderException):
