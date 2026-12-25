@@ -95,10 +95,24 @@ class RegistrySourcesTests(SandboxTestCase):
         )
         self.assertEqual({'a', 'b'}, self.names())
 
-    def test_invalid_package_names(self):
+    def test_invalid_names_do_not_affect_others(self):
         for name in ('../a', 'a/b', 'a\\b', 'C:', 'a?', 'a*', '<a>', 'a|b', 'a"'):
-            self.add_repository(REPOSITORY, package(name))
-            self.assertEqual(set(), self.names(), name)
+            packages = [package('first'), package(name), package('last')]
+            self.add_repository(REPOSITORY, *packages, libraries=packages)
+            self.downloads[CHANNEL] = json.dumps({
+                'schema_version': '4.0.0',
+                'repositories': ['https://example.org'],
+                'packages_cache': {'https://example.org': packages},
+                'libraries_cache': {'https://example.org': packages},
+            }).encode('utf-8')
+            for registry in (self.registry([CHANNEL]), self.registry(repositories=[REPOSITORY])):
+                self.assertEqual({'first', 'last'}, registry.get_package_names(), name)
+                self.assertEqual({'first', 'last'}, registry.get_libray_names(), name)
+
+            provider = repository_provider.RepositoryProvider(REPOSITORY, {})
+            self.assertEqual([name], [name for name, _ in provider.get_broken_packages()])
+            self.assertEqual([name], [name for name, _ in provider.get_broken_libraries()])
+            self.assertEqual([], list(provider.get_failed_sources()))
 
     def test_incompatible_releases(self):
         self.add_repository(
