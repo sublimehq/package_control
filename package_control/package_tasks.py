@@ -7,6 +7,7 @@ from datetime import datetime
 import sublime
 
 from .console_write import console_write
+from .operation_lock import exclusive, operation_lock
 from .package_disabler import PackageDisabler
 from .package_manager import PackageManager
 from .package_version import PackageVersion
@@ -78,6 +79,8 @@ class PackageInstallTask(BasePackageTask):
 class PackageTaskRunner(PackageDisabler):
     """
     Provides business logic related to installing/upgrading or removing packages
+
+    Methods, which modify packages, wait for operations of other threads to finish.
     """
 
     NONE = 'none'
@@ -105,6 +108,8 @@ class PackageTaskRunner(PackageDisabler):
     Upgrade unmanaged vcs packages.
     """
 
+    operation_lock = operation_lock
+
     def __init__(self, manager=None, notification=update_notification):
         """
         Constructs a new instance.
@@ -120,6 +125,7 @@ class PackageTaskRunner(PackageDisabler):
         self.manager = manager or PackageManager()
         self.notification = notification
 
+    @exclusive
     def install_packages(self, packages, unattended=False, progress=None):
         """
         Install specified packages
@@ -173,6 +179,7 @@ class PackageTaskRunner(PackageDisabler):
 
         return self.run_install_tasks(tasks, progress, unattended)
 
+    @exclusive
     def upgrade_packages(self, packages=None, ignore_packages=None, unattended=False, progress=None):
         """
         Upgrade specified packages
@@ -240,6 +247,7 @@ class PackageTaskRunner(PackageDisabler):
 
         return self.run_upgrade_tasks(tasks, progress, unattended)
 
+    @exclusive
     def remove_packages(self, packages, progress=None, package_kind=''):
         """
         Removes packages.
@@ -316,6 +324,7 @@ class PackageTaskRunner(PackageDisabler):
             time.sleep(0.7)
             self.reenable_packages({self.REMOVE: packages - deferred})
 
+    @exclusive
     def satisfy_packages(self, progress=None, unattended=False):
         """
         Install missing and remove orphaned packages.
@@ -350,6 +359,7 @@ class PackageTaskRunner(PackageDisabler):
         if progress:
             progress.finish(message)
 
+    @exclusive
     def run_install_tasks(self, tasks, progress=None, unattended=False, package_kind=''):
         """
         Execute specified package install tasks
@@ -367,6 +377,12 @@ class PackageTaskRunner(PackageDisabler):
             A unicode string with an additional package attribute.
             (e.g.: `missing`, ...)
         """
+
+        tasks = self.drop_obsolete_tasks(tasks)
+        if not tasks:
+            if progress:
+                progress.finish('All specified packages already installed!')
+            return
 
         if package_kind:
             package_kind += ' '
@@ -424,6 +440,7 @@ class PackageTaskRunner(PackageDisabler):
             time.sleep(0.7)
             self.reenable_packages({self.INSTALL: package_names})
 
+    @exclusive
     def run_upgrade_tasks(self, tasks, progress=None, unattended=False):
         """
         Execute specified package update tasks
@@ -441,6 +458,12 @@ class PackageTaskRunner(PackageDisabler):
             ``True``, if upgrade was completed.
             ``False``, if Package Control has been updated.
         """
+
+        tasks = self.drop_obsolete_tasks(tasks)
+        if not tasks:
+            if progress:
+                progress.finish('All specified packages already upgraded or removed!')
+            return True
 
         update_completed = True
 
@@ -526,6 +549,48 @@ class PackageTaskRunner(PackageDisabler):
             self.reenable_packages(disable_packages)
 
         return update_completed
+
+    def drop_obsolete_tasks(self, tasks):
+        """
+        Skip packages, which have been installed, upgraded or removed since tasks were
+        created, e.g. by an automatic upgrade, while a quick panel was displaying them.
+
+        :param tasks:
+            A list or set of ``PackageInstallTask`` objects.
+
+        :return:
+            A list of ``PackageInstallTask`` objects, which still need to be executed.
+        """
+
+        found_packages = self.manager.list_packages()
+
+        def is_obsolete(task):
+            if task.action == self.INSTALL:
+                return task.package_name in found_packages
+            if task.package_name not in found_packages:
+                return True
+            # pulling twice does no harm
+            if task.action == self.PULL:
+                return False
+            # Note: `PackageVersion` can't be compared with `None`
+            return str(self.installed_version(task.package_name)) != str(task.package_version)
+
+        obsolete = {task for task in tasks if is_obsolete(task)}
+        if obsolete:
+            console_write(
+                'Skipping already installed, upgraded or removed packages: %s',
+                ', '.join(sorted(task.package_name for task in obsolete))
+            )
+        return [task for task in tasks if task not in obsolete]
+
+    def installed_version(self, package_name):
+        """
+        :return:
+            The ``PackageVersion`` of an installed package or ``None``, if not available.
+        """
+
+        version = self.manager.get_metadata(package_name).get('version')
+        return PackageVersion(version) if version else None
 
     def install_package(self, package_name, unattended=False):
         """
@@ -648,14 +713,7 @@ class PackageTaskRunner(PackageDisabler):
             if update_info is None:
                 continue
 
-            package_version = None
-
-            metadata = self.manager.get_metadata(package_name)
-            if metadata:
-                package_version = metadata.get('version')
-                if package_version:
-                    package_version = PackageVersion(package_version)
-
+            package_version = self.installed_version(package_name)
             if package_version:
                 version = PackageVersion(update_info['releases'][0]['version'])
                 if version > package_version:

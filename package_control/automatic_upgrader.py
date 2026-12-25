@@ -96,20 +96,25 @@ class InstallUpdates(UpdateStrategy):
     """
 
     def run(self, runner, progress):
-        self.notification.clear()
-
-        # upgrade existing libraries
         manager = runner.manager
-        required_libraries = manager.find_required_libraries()
-        missing_libraries = manager.find_missing_libraries(required_libraries=required_libraries)
-        manager.install_libraries(libraries=required_libraries - missing_libraries, fail_early=False)
 
-        # run updater synchronously to delay any "You must restart ST" dialogues
-        return runner.upgrade_packages(
-            ignore_packages=self.ignored_packages(runner),
-            unattended=True,
-            progress=progress
-        )
+        # fetch channels in advance, so a slow connection doesn't block manual operations
+        manager.registry.get_package_names()
+
+        with runner.operation_lock.acquire(progress):
+            self.notification.clear()
+
+            # upgrade existing libraries
+            required_libraries = manager.find_required_libraries()
+            missing_libraries = manager.find_missing_libraries(required_libraries=required_libraries)
+            manager.install_libraries(libraries=required_libraries - missing_libraries, fail_early=False)
+
+            # run updater synchronously to delay any "You must restart ST" dialogues
+            return runner.upgrade_packages(
+                ignore_packages=self.ignored_packages(runner),
+                unattended=True,
+                progress=progress
+            )
 
 
 class NotifyUpdates(UpdateStrategy):

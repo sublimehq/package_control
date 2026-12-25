@@ -4,6 +4,7 @@ import sublime_plugin
 
 from ..activity_indicator import ActivityIndicator
 from ..console_write import console_write
+from ..operation_lock import operation_lock
 from ..package_manager import PackageManager
 from ..show_error import show_error
 
@@ -20,7 +21,7 @@ class SatisfyLibrariesCommand(sublime_plugin.ApplicationCommand):
         def satisfy():
             manager = PackageManager()
 
-            with ActivityIndicator('Satisfying libraries...') as progress:
+            with ActivityIndicator('Satisfying libraries...') as progress, operation_lock.acquire(progress):
                 error = False
 
                 required_libraries = manager.find_required_libraries()

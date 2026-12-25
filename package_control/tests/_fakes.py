@@ -5,6 +5,7 @@ Test doubles, which keep tests away from the real Sublime Text installation.
 import threading
 from unittest import mock
 
+from ..operation_lock import OperationLock
 from ..package_manager import PackageManager
 from ..sys_path import python_versions
 from ..package_tasks import PackageTaskRunner
@@ -102,12 +103,16 @@ def fake_manager(installed=None, packages=(), libraries=(), settings=None):
     return manager
 
 
-def fake_runner(manager, notification):
+def fake_runner(manager, notification, lock=None):
     """
     A ``PackageTaskRunner``, which doesn't touch ``ignored_packages``.
+
+    It doesn't share the plugin's ``operation_lock``, as tests are run by ST's main
+    thread, which must not wait for Package Control's own start-up clean-up.
     """
 
     runner = PackageTaskRunner(manager, notification)
+    runner.operation_lock = lock or OperationLock()
     runner.ignored_packages = lambda: set()
     runner.disable_packages = lambda packages: None
     runner.reenable_packages = lambda packages: None

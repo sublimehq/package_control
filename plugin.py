@@ -151,6 +151,7 @@ else:
     else:
         from .package_control.automatic_upgrader import upgrade_scheduler
         from .package_control.commands import *  # noqa
+        from .package_control.operation_lock import operation_lock
         from .package_control.update_notification import UpdateStatusListener  # noqa
 
         def plugin_loaded():
@@ -171,3 +172,4 @@ else:
             """
 
             upgrade_scheduler.stop()
+            operation_lock.close()

@@ -7,6 +7,7 @@ from unittest import mock
 
 from .. import package_cleanup, package_manager, sys_path
 from ..cache import get_cache, set_cache
+from ..operation_lock import OperationLock
 from ..package_cleanup import PackageCleanup
 from ..package_manager import PackageManager
 from ..package_tasks import PackageInstallTask, PackageTaskRunner
@@ -91,6 +92,7 @@ class VcsPackageTests(unittest.TestCase):
         manager.registry = mock.Mock()
         manager.registry.get_package.return_value = PACKAGE
         manager.registry.get_package_names.return_value = {"a"}
+        manager.list_packages = lambda: {"a"}
         manager.get_metadata = lambda name: {"version": "1.0.0"}
         manager.instantiate_upgrader = lambda name: mock.Mock(cli_name="git", run=lambda: pull_result)
         manager.update_installed_packages = manager.print_messages = manager.record_usage = mock.Mock()
@@ -121,6 +123,8 @@ class VcsPackageTests(unittest.TestCase):
         manager.install_package = lambda name, unattended=False: install_result
         manager.find_required_libraries = manager.install_libraries = manager.cleanup_libraries = mock.Mock()
         runner = PackageTaskRunner(manager)
+        # don't wait for Package Control's own start-up clean-up
+        runner.operation_lock = OperationLock()
         runner.disable_packages = runner.reenable_packages = mock.Mock()
         progress = mock.Mock()
         runner.run_upgrade_tasks([PackageInstallTask(runner.PULL, "a")], progress)

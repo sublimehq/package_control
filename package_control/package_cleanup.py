@@ -9,6 +9,7 @@ from .activity_indicator import ActivityIndicator
 from .automatic_upgrader import upgrade_scheduler
 from .clear_directory import clear_directory, delete_directory
 from .console_write import console_write
+from .operation_lock import exclusive
 from .package_io import (
     create_empty_file,
     get_installed_package_path,
@@ -49,13 +50,14 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
         """
         Clean up, then hand over to automatic upgrades.
 
-        The upgrader is started afterwards, so clean-up doesn't consider packages,
-        it is processing, to be pending operations.
+        The upgrader is started afterwards and commands have to wait, so clean-up
+        doesn't consider packages, they are processing, to be pending operations.
         """
 
         self.cleanup()
         upgrade_scheduler.start()
 
+    @exclusive
     def cleanup(self):
         # This song and dance is necessary so Package Control doesn't try to clean
         # itself up, but also get properly marked as installed in the settings
