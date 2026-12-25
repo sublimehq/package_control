@@ -114,6 +114,20 @@ class InstallPackedPackageTests(InstallTestCase):
         files = set(self.read_packed('a')) - {'.python-version'}
         self.assertEqual({'package-metadata.json', 'plugin.py', 'sub/module.py'}, files)
 
+    def test_redundant_path_components_are_dropped(self):
+        for marker in ('other.py', '.no-sublime-package'):
+            for prefix in ('./', './repo/', 'repo/./', './/repo//'):
+                self.assertIs(True, self.install({
+                    prefix + marker: '',
+                    prefix + '__init__.py': '',
+                    prefix + './sub//a.py': 'text',
+                    prefix + '.python-version': PYTHON,
+                }))
+                files = self.read_packed('a') if marker == 'other.py' else self.read_unpacked('a')
+                self.assertEqual({marker, '.python-version', 'package-metadata.json', 'sub/a.py'}, set(files), prefix)
+                self.assertEqual(b'text', files['sub/a.py'])
+                self.assertEqual(PYTHON, self.metadata(files)['python_version'])
+
     def test_python_package_files_are_dropped(self):
         # they'd prevent ST from loading plugins, but are required within sub modules
         self.install({'repo/__init__.py': '', 'repo/__main__.py': '', 'repo/sub/__init__.py': ''})

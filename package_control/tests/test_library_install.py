@@ -149,6 +149,12 @@ class InstallLibraryTests(LibraryTestCase):
         self.assertEqual(set(), lib.dist_info.verify_files()[1])
         self.assertIn('foo-1.0.0.dist-info/INSTALLER', [i.relative_path for i in lib.dist_info.read_record()])
 
+    def test_redundant_path_components_are_dropped(self):
+        files = {'./' + name: content for name, content in wheel('foo', '1.0.0', {'foo.py': 'code'}).items()}
+        self.assertTrue(self.install(files))
+        self.assertEqual({'foo.py', 'foo-1.0.0.dist-info'}, set(os.listdir(self.lib_dir)))
+        self.assertTrue(library.find_installed(self.foo).is_managed())
+
     def test_legacy_dependency(self):
         self.assertTrue(self.install({
             'repo/all/foo/__init__.py': 'code',
