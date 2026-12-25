@@ -2,6 +2,9 @@
 Test doubles, which keep tests away from the real Sublime Text installation.
 """
 
+import threading
+from unittest import mock
+
 from ..package_manager import PackageManager
 from ..sys_path import python_versions
 from ..package_tasks import PackageTaskRunner
@@ -10,6 +13,26 @@ OLD = '2000-01-01 00:00:00'
 FRESH = '2999-01-01 00:00:00'
 # a python version supported by the host running the tests
 PYTHON = python_versions()[-1]
+
+
+def patch_in_this_thread(target, name, replacement):
+    """
+    Like ``mock.patch.object()``, but other threads keep using the original function.
+
+    Tests are run within ST, while Package Control's own start-up clean-up may still
+    be active in background. If it e.g. looked for packages in a test's temporary
+    directory, it would find Package Control missing and re-install it over the
+    files being tested.
+    """
+
+    original = getattr(target, name)
+    owner = threading.current_thread()
+
+    def dispatch(*args, **kwargs):
+        func = replacement if threading.current_thread() is owner else original
+        return func(*args, **kwargs)
+
+    return mock.patch.object(target, name, dispatch)
 
 
 def release(version, date):

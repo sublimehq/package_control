@@ -16,7 +16,7 @@ from ..automatic_upgrader import (
 )
 from ..package_cleanup import PackageCleanup
 from ..update_notification import STATUS_KEY, PendingUpdates, UpdateNotification, UpdateStatusBar
-from ._fakes import FRESH, OLD, FakeView, fake_manager, fake_runner, package, release
+from ._fakes import FRESH, OLD, FakeView, fake_manager, fake_runner, package, patch_in_this_thread, release
 
 
 class NotificationTestCase(unittest.TestCase):
@@ -253,9 +253,9 @@ class UpdateStrategyTests(NotificationTestCase):
             cleanup.manager.install_package = lambda name, unattended=False: name == "a"
             cleanup.notification = self.notification
             self.notification.publish(["a", "b"])
-            with mock.patch.object(package_cleanup.sys_path, "packages_path", lambda: tmp), \
-                    mock.patch.object(package_cleanup.sys_path, "installed_packages_path", lambda: tmp), \
-                    mock.patch.object(package_cleanup, "clear_directory", lambda path: True):
+            with patch_in_this_thread(package_cleanup.sys_path, "packages_path", lambda: tmp), \
+                    patch_in_this_thread(package_cleanup.sys_path, "installed_packages_path", lambda: tmp), \
+                    patch_in_this_thread(package_cleanup, "clear_directory", lambda path: True):
                 cleanup.cleanup_pending_packages()
         self.assertEqual({"b"}, PendingUpdates(self.path).load())
 
