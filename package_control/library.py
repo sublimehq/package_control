@@ -427,9 +427,11 @@ def remove(installed_library):
         if rel_path == dist_info.dir_name:
             continue
 
-        # Prevent removal of files and directories outside of Lib/pythonXY path
+        # Prevent removal of Lib/pythonXY itself and anything outside of it.
+        # Note: `top_level_paths()` returns "..", "" or "C:", if RECORD contains relative
+        #       paths pointing to parent directories or absolute paths.
         rel_path = os.path.normpath(rel_path)
-        if rel_path.startswith(".." + os.sep):
+        if rel_path in (os.curdir, os.pardir) or os.path.basename(rel_path) != rel_path:
             continue
 
         abs_path = os.path.join(dist_info.install_root, rel_path)
