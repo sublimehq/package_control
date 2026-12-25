@@ -12,6 +12,7 @@ from ..package_manager import PackageManager
 from ..package_tasks import PackageInstallTask, PackageTaskRunner
 from ..upgraders.git_upgrader import GitUpgrader
 from ..upgraders.hg_upgrader import HgUpgrader
+from ._fakes import patch_in_this_thread
 
 WORKING_COPY = "/path/to/working copy"
 
@@ -72,12 +73,13 @@ class VcsPackageTests(unittest.TestCase):
         self.archive = os.path.join(self.dir, "a.sublime-package")
         for name in ("packages_path", "installed_packages_path"):
             self.patch(sys_path, name, lambda: self.dir)
-        self.console_write = self.patch(package_manager, "console_write", mock.Mock())
+        self.console_write = mock.Mock()
+        self.patch(package_manager, "console_write", self.console_write)
 
     def patch(self, target, name, value):
-        patcher = mock.patch.object(target, name, value)
+        patcher = patch_in_this_thread(target, name, value)
+        patcher.start()
         self.addCleanup(patcher.stop)
-        return patcher.start()
 
     def manager(self, pull_result=False):
         """
