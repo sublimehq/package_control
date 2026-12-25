@@ -1,5 +1,6 @@
 import contextlib
 import datetime
+import errno
 import hashlib
 import json
 import os
@@ -1557,7 +1558,12 @@ class PackageManager:
         except FileNotFoundError:
             # package dir does not exist, nothing to do
             pass
-        except FileExistsError:
+        except OSError as e:
+            # Note: Only Windows raises `FileExistsError`. Others report a not empty destination
+            #       or a mismatch, if one of both is a symlink.
+            if e.errno not in (errno.EEXIST, errno.ENOTEMPTY, errno.EISDIR, errno.ENOTDIR):
+                raise
+
             # delete source dir if destination already exists
             #
             # Note: move_package_dir_to_backup() already moves (and therefore removes)
