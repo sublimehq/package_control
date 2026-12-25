@@ -45,6 +45,21 @@ jobs:
           package-name: Package Control
           sublime-text-version: ${{ matrix.st-version }}
           install-package-control: false
+      # Package Control is active, while it is being tested. Prevent its start-up
+      # clean-up from installing, upgrading or removing packages in the meantime.
+      - name: Disable package operations at start-up
+        shell: bash
+        run: |
+          mkdir -p "$SUBLIME_TEXT_PACKAGES/User"
+          cat > "$SUBLIME_TEXT_PACKAGES/User/Package Control.sublime-settings" <<'EOF'
+          {
+            "auto_migrate": false,
+            "auto_upgrade": false,
+            "install_missing": false,
+            "remove_orphaned": false,
+            "submit_usage": false
+          }
+          EOF
       - uses: SublimeText/UnitTesting/actions/run-tests@v1
         with:
           package-name: Package Control
