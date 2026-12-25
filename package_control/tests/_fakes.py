@@ -2,11 +2,23 @@
 Test doubles, which keep tests away from the real Sublime Text installation.
 """
 
+import datetime
+import io
+import json
+import os
+import tempfile
 import threading
+import unittest
+import zipfile
 from unittest import mock
 
+import sublime
+
+from .. import package_disabler, package_manager, sys_path
+from ..downloaders.downloader_exception import DownloaderException
 from ..operation_lock import OperationLock
 from ..package_manager import PackageManager
+from ..settings import pc_settings_filename, preferences_filename
 from ..sys_path import python_versions
 from ..package_tasks import PackageTaskRunner
 
@@ -52,6 +64,9 @@ def package(name, *releases):
         'name': name,
         'description': '',
         'homepage': '',
+        'issues': '',
+        'author': [],
+        'labels': [],
         'last_modified': None,
         'releases': list(releases),
     }
@@ -128,3 +143,265 @@ class FakeView:
 
     def erase_status(self, key):
         self.status.pop(key, None)
+
+
+class UnsharedLock:
+
+    """
+    Replaces a lock of Package Control, so the thread running the tests never waits for it
+
+    Tests are run by ST's main thread. If it waited for Package Control's own start-up
+    clean-up, which calls ST's API while holding the lock, both would block forever.
+    """
+
+    def __init__(self, lock):
+        self.lock = lock
+        self.owner = threading.current_thread()
+
+    def __enter__(self):
+        if threading.current_thread() is not self.owner:
+            self.lock.acquire()
+
+    def __exit__(self, *args):
+        if threading.current_thread() is not self.owner:
+            self.lock.release()
+
+
+class FakeSettings(dict):
+
+    """
+    In-memory replacement of a ``sublime.Settings`` object
+    """
+
+    def set(self, key, value):
+        self[key] = value
+
+    def erase(self, key):
+        self.pop(key, None)
+
+
+def archive(files):
+    """
+    :param files:
+        A dict of file names and their (unicode or binary) contents.
+
+    :return:
+        The binary content of a zip archive
+    """
+
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, 'w') as fobj:
+        for name in sorted(files):
+            fobj.writestr(name, files[name])
+    return data.getvalue()
+
+
+class SandboxTestCase(unittest.TestCase):
+
+    """
+    Runs Package Control's real file operations in a temporary data directory.
+
+    Settings are kept in memory and downloads are served from ``downloads``, so neither
+    the running Sublime Text nor its installed packages are modified. Only the thread
+    running the tests is redirected, see ``patch_in_this_thread()``.
+
+    :ivar downloads:
+        A dict of urls and the binary content to return for them. Others fail.
+
+    :ivar requests:
+        A list of all requested urls
+
+    :ivar resources:
+        A dict of resource paths and their unicode contents to be found by ST's API
+
+    :ivar preferences:
+        The ``FakeSettings`` of Preferences.sublime-settings
+
+    :ivar pc_settings:
+        The ``FakeSettings`` of Package Control.sublime-settings
+
+    :ivar saved_settings:
+        A list of settings file names in the order they were written to disk
+
+    :ivar events:
+        A list of ``(event_type, package, version)`` tuples packages were notified about
+
+    :ivar timeouts:
+        A list of functions passed to ``sublime.set_timeout()``. They are never called.
+    """
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        # Temporary directories are symlinked on MacOS and may be short 8.3 paths on
+        # Windows, both of which aren't touched by `clear_directory()`.
+        self.data_dir = sys_path.longpath(os.path.realpath(tmp.name))
+        self.packages_dir = self.make_dir('Packages')
+        self.installed_packages_dir = self.make_dir('Installed Packages')
+        self.default_packages_dir = self.make_dir('Default Packages')
+        self.trash_dir = self.make_dir('Trash')
+        self.lib_dirs = {
+            version: self.make_dir('Lib', 'python' + version.replace('.', ''))
+            for version in python_versions()
+        }
+
+        for name, path in (
+            ('data_path', self.data_dir),
+            ('packages_path', self.packages_dir),
+            ('installed_packages_path', self.installed_packages_dir),
+            ('default_packages_path', self.default_packages_dir),
+            ('trash_path', self.trash_dir),
+            ('lib_paths', self.lib_dirs),
+            ('cache_path', self.make_dir('Cache')),
+            ('pc_cache_dir', self.make_dir('Cache', 'Package Control')),
+            ('python_packages_cache_path', self.make_dir('Cache', '__pycache__', 'Packages')),
+        ):
+            self.patch(sys_path, name, lambda path=path: path)
+        # imported by name
+        self.patch(package_disabler, 'pc_cache_dir', sys_path.pc_cache_dir)
+        # directories created by `tempfile` are to be deleted with a delay, which never happens
+        mkdtemp = tempfile.mkdtemp
+        temp_dir = self.make_dir('Temp')
+        self.patch(tempfile, 'mkdtemp', lambda suffix='': mkdtemp(suffix, dir=temp_dir))
+        libs_cache_dir = self.make_dir('Cache', '__pycache__', 'Lib')
+        self.patch(sys_path, 'python_libs_cache_path', lambda version: libs_cache_dir)
+
+        for owner in (package_manager.PackageManager, package_disabler.PackageDisabler):
+            patcher = mock.patch.object(owner, 'lock', UnsharedLock(owner.lock))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        self.downloads = {}
+        self.requests = []
+        self.patch(package_manager, 'http_get', self.http_get)
+
+        self.events = []
+        self.patch(package_disabler.events, 'add', lambda *event: self.events.append(event))
+        self.patch(package_disabler.events, 'clear', lambda *event, future=False: None)
+
+        self.preferences = FakeSettings()
+        self.pc_settings = FakeSettings()
+        self.saved_settings = []
+        self.timeouts = []
+        self.resources = {'Packages/Default/Preferences.sublime-settings': '{}'}
+        settings = {
+            preferences_filename(): self.preferences,
+            pc_settings_filename(): self.pc_settings,
+        }
+        for name, replacement in (
+            ('packages_path', lambda: self.packages_dir),
+            ('load_settings', settings.__getitem__),
+            ('save_settings', self.saved_settings.append),
+            ('find_resources', self.find_resources),
+            ('load_resource', self.resources.__getitem__),
+            ('set_timeout', lambda function, delay=0: self.timeouts.append(function)),
+            ('set_timeout_async', lambda function, delay=0: self.timeouts.append(function)),
+        ):
+            self.patch(sublime, name, replacement)
+
+    def patch(self, target, name, replacement):
+        patcher = patch_in_this_thread(target, name, replacement)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def find_resources(self, file_name):
+        return sorted(path for path in self.resources if path.endswith('/' + file_name))
+
+    def http_get(self, url, settings, error_message=''):
+        self.requests.append(url)
+        try:
+            return self.downloads[url]
+        except KeyError:
+            raise DownloaderException('HTTP error 404 downloading {}'.format(url))
+
+    def manager(self, packages=(), libraries=(), **settings):
+        """
+        A ``PackageManager`` with a fake registry
+
+        ``PackageManager()`` isn't called, as it clears the cache shared with the plugin.
+        """
+
+        manager = PackageManager.__new__(PackageManager)
+        manager.session_time = datetime.datetime.now()
+        manager.settings = {'print_messages': 'background'}
+        manager.settings.update(settings)
+        manager.registry = FakeRegistry(packages, libraries)
+        return manager
+
+    def make_dir(self, *parts):
+        path = os.path.join(self.data_dir, *parts)
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    def package_path(self, name):
+        return os.path.join(self.packages_dir, name)
+
+    def archive_path(self, name):
+        return os.path.join(self.installed_packages_dir, name + '.sublime-package')
+
+    def add_unpacked(self, name, files, version=None):
+        """
+        Create a package directory, which is managed by Package Control if ``version`` is given
+        """
+
+        add_files(self.package_path(name), self.with_metadata(name, files, version))
+
+    def add_packed(self, name, files, version=None):
+        """
+        Create a *.sublime-package, which is managed by Package Control if ``version`` is given
+        """
+
+        with open(self.archive_path(name), 'wb') as fobj:
+            fobj.write(archive(self.with_metadata(name, files, version)))
+
+    @staticmethod
+    def with_metadata(name, files, version):
+        files = dict(files)
+        if version:
+            files['package-metadata.json'] = json.dumps({'name': name, 'version': version})
+        return files
+
+    def read_packed(self, name):
+        """
+        :return:
+            A dict of file names and binary contents of a *.sublime-package
+        """
+
+        with zipfile.ZipFile(self.archive_path(name)) as fobj:
+            return {i.filename: fobj.read(i) for i in fobj.infolist()}
+
+    def read_unpacked(self, name):
+        """
+        :return:
+            A dict of file names and binary contents of a package directory
+        """
+
+        return read_files(self.package_path(name))
+
+
+def add_files(root, files):
+    """
+    Write a dict of relative file names and their (unicode or binary) contents to disk
+    """
+
+    os.makedirs(root, exist_ok=True)
+    for name, content in files.items():
+        path = os.path.join(root, *name.split('/'))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'wb') as fobj:
+            fobj.write(content.encode('utf-8') if isinstance(content, str) else content)
+
+
+def read_files(root):
+    """
+    :return:
+        A dict of all relative file names within a directory and their binary contents
+    """
+
+    files = {}
+    for path, _, names in os.walk(root):
+        for name in names:
+            name = os.path.join(path, name)
+            with open(name, 'rb') as fobj:
+                files[os.path.relpath(name, root).replace(os.sep, '/')] = fobj.read()
+    return files
