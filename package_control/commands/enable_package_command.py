@@ -1,3 +1,5 @@
+import threading
+
 import sublime
 
 from ..package_disabler import PackageDisabler
@@ -51,6 +53,9 @@ class EnablePackageCommand(ExistingPackagesCommand):
             A package name to perform action for
         """
 
-        PackageDisabler.reenable_packages({PackageDisabler.ENABLE: package_name})
+        def worker():
+            PackageDisabler.reenable_packages({PackageDisabler.ENABLE: package_name})
 
-        sublime.status_message('Package {} successfully enabled.'.format(package_name))
+            sublime.status_message('Package {} successfully enabled.'.format(package_name))
+
+        threading.Thread(target=worker).start()

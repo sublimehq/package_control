@@ -30,7 +30,7 @@ def disable_package_control():
     by `plugin_loaded()` hook.
     """
 
-    sublime.set_timeout(
+    sublime.set_timeout_async(
         lambda: PackageDisabler.disable_packages({PackageDisabler.DISABLE: 'Package Control'}),
         10
     )
@@ -51,7 +51,7 @@ def bootstrap():
         sublime.set_timeout(PackageCleanup().start, 2000)
         return
 
-    sublime.set_timeout(_bootstrap, 10)
+    sublime.set_timeout_async(_bootstrap, 10)
 
 
 def _bootstrap():
@@ -120,7 +120,7 @@ def _migrate_dependencies():
                 '''
             )
 
-        sublime.set_timeout(_reenable_loader, 500)
+        sublime.set_timeout_async(_reenable_loader, 500)
 
     except (OSError) as e:
         console_write('Error trying to migrate dependencies - {}'.format(e))

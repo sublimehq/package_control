@@ -166,19 +166,26 @@ class PackageDisabler:
     """
 
     lock = RLock()
+    """
+    Prevents settings from being modified concurrently.
+
+    Must not be acquired by ST's main thread. It would cause a deadlock, as threads
+    holding the lock modify settings, which requires the main thread to respond.
+    """
+
     refcount = 0
 
     @staticmethod
     def ignored_packages():
-        with PackageDisabler.lock:
-            settings = sublime.load_settings(preferences_filename())
-            return load_list_setting(settings, IGNORED_PACKAGES)
+        # Note: Called by main thread and therefore must not acquire the lock.
+        settings = sublime.load_settings(preferences_filename())
+        return load_list_setting(settings, IGNORED_PACKAGES)
 
     @staticmethod
     def in_process_packages():
-        with PackageDisabler.lock:
-            settings = sublime.load_settings(pc_settings_filename())
-            return load_list_setting(settings, IN_PROCESS_PACKAGES)
+        # Note: Called by main thread and therefore must not acquire the lock.
+        settings = sublime.load_settings(pc_settings_filename())
+        return load_list_setting(settings, IN_PROCESS_PACKAGES)
 
     @staticmethod
     def get_version(package):
@@ -212,6 +219,8 @@ class PackageDisabler:
         Disables one or more packages before installing or upgrading to prevent
         errors where Sublime Text tries to read files that no longer exist, or
         read a half-written file.
+
+        Must not be called by ST's main thread, see ``PackageDisabler.lock``.
 
         :param package_actions:
             A dictionary of actions for a set of packages.
@@ -309,6 +318,8 @@ class PackageDisabler:
     def reenable_packages(package_actions):
         """
         Re-enables packages after they have been installed or upgraded
+
+        Must not be called by ST's main thread, see ``PackageDisabler.lock``.
 
         :param package_actions:
             A dictionary of actions for a set of packages.

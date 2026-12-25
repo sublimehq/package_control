@@ -1,3 +1,5 @@
+import threading
+
 import sublime
 import sublime_plugin
 
@@ -24,14 +26,17 @@ class EnablePackagesCommand(sublime_plugin.ApplicationCommand):
             manager = PackageManager()
             unique_packages = set(filter(lambda p: manager.is_compatible(p), packages))
 
-            PackageDisabler.reenable_packages({PackageDisabler.ENABLE: unique_packages})
+            def worker():
+                PackageDisabler.reenable_packages({PackageDisabler.ENABLE: unique_packages})
 
-            if len(unique_packages) == 1:
-                message = 'Package {} successfully enabled.'.format(packages[0])
-            else:
-                message = '{} packages have been enabled.'.format(len(unique_packages))
+                if len(unique_packages) == 1:
+                    message = 'Package {} successfully enabled.'.format(next(iter(unique_packages)))
+                else:
+                    message = '{} packages have been enabled.'.format(len(unique_packages))
 
-            sublime.status_message(message)
+                sublime.status_message(message)
+
+            threading.Thread(target=worker).start()
             return
 
         def on_done(input_text):

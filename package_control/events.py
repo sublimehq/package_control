@@ -7,8 +7,11 @@ REMOVE = 'remove'
 PRE_UPGRADE = 'pre_upgrade'
 POST_UPGRADE = 'post_upgrade'
 
-# This ensures we don't run into issues calling the event tracking methods
-# from threads
+# This ensures we don't run into issues modifying events from threads
+#
+# It must not be acquired by ST's main thread, which calls `plugin_loaded()` and
+# `plugin_unloaded()`. It would cause a deadlock, as threads holding the lock modify
+# settings, which requires the main thread to respond. Reading doesn't need a lock.
 __lock = threading.Lock()
 __tracker = None
 
@@ -87,7 +90,7 @@ def clear(event_type, package, future=False):
                     tracker.set(event_type, packages)
 
     if future:
-        sublime.set_timeout(do_clear, 5000)
+        sublime.set_timeout_async(do_clear, 5000)
     else:
         do_clear()
 
@@ -104,9 +107,8 @@ def install(name):
         False if not just installed
     """
 
-    with __lock:
-        event = _tracker().get(INSTALL) or {}
-        return event.get(name, False)
+    event = _tracker().get(INSTALL) or {}
+    return event.get(name, False)
 
 
 def pre_upgrade(name):
@@ -121,9 +123,8 @@ def pre_upgrade(name):
         False if not being upgraded
     """
 
-    with __lock:
-        event = _tracker().get(PRE_UPGRADE) or {}
-        return event.get(name, False)
+    event = _tracker().get(PRE_UPGRADE) or {}
+    return event.get(name, False)
 
 
 def post_upgrade(name):
@@ -138,9 +139,8 @@ def post_upgrade(name):
         False if not just upgraded
     """
 
-    with __lock:
-        event = _tracker().get(POST_UPGRADE) or {}
-        return event.get(name, False)
+    event = _tracker().get(POST_UPGRADE) or {}
+    return event.get(name, False)
 
 
 def remove(name):
@@ -155,6 +155,5 @@ def remove(name):
         False if not being removed
     """
 
-    with __lock:
-        event = _tracker().get(REMOVE) or {}
-        return event.get(name, False)
+    event = _tracker().get(REMOVE) or {}
+    return event.get(name, False)

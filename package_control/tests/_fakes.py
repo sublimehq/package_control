@@ -167,6 +167,18 @@ class UnsharedLock:
             self.lock.release()
 
 
+class WorkerLock(UnsharedLock):
+
+    """
+    A lock, which must not be acquired by the thread running the tests, i.e. ST's main thread
+    """
+
+    def __enter__(self):
+        if threading.current_thread() is self.owner:
+            raise AssertionError('Main thread must not wait for worker threads!')
+        super().__enter__()
+
+
 class FakeSettings(dict):
 
     """

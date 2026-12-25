@@ -1,3 +1,5 @@
+import threading
+
 import sublime
 import sublime_plugin
 
@@ -22,20 +24,23 @@ class DisablePackagesCommand(sublime_plugin.ApplicationCommand):
         if isinstance(packages, list):
             unique_packages = set(packages) - {'Binary', 'Default', 'Package Control', 'Text', 'User'}
 
-            disabled = PackageDisabler.disable_packages({PackageDisabler.DISABLE: unique_packages})
+            def worker():
+                disabled = PackageDisabler.disable_packages({PackageDisabler.DISABLE: unique_packages})
 
-            num_packages = len(unique_packages)
-            num_disabled = len(disabled)
+                num_packages = len(unique_packages)
+                num_disabled = len(disabled)
 
-            if num_packages == num_disabled:
-                if num_packages == 1:
-                    message = 'Package {} successfully disabled.'.format(packages[0])
+                if num_packages == num_disabled:
+                    if num_packages == 1:
+                        message = 'Package {} successfully disabled.'.format(next(iter(disabled)))
+                    else:
+                        message = '{} packages have been disabled.'.format(num_disabled)
                 else:
-                    message = '{} packages have been disabled.'.format(num_disabled)
-            else:
-                message = '{} of {} packages have been disabled.'.format(num_disabled, num_packages)
+                    message = '{} of {} packages have been disabled.'.format(num_disabled, num_packages)
 
-            sublime.status_message(message)
+                sublime.status_message(message)
+
+            threading.Thread(target=worker).start()
             return
 
         def on_done(input_text):

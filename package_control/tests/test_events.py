@@ -4,7 +4,7 @@ from unittest import mock
 import sublime
 
 from .. import events
-from ._fakes import UnsharedLock, patch_in_this_thread
+from ._fakes import UnsharedLock, WorkerLock, patch_in_this_thread
 
 
 class EventsTests(unittest.TestCase):
@@ -24,7 +24,7 @@ class EventsTests(unittest.TestCase):
         for patcher in (
             mock.patch.object(events, '__tracker', tracker),
             mock.patch.object(events, '__lock', UnsharedLock(getattr(events, '__lock'))),
-            patch_in_this_thread(sublime, 'set_timeout', lambda *args: self.timeouts.append(args)),
+            patch_in_this_thread(sublime, 'set_timeout_async', lambda *args: self.timeouts.append(args)),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -43,6 +43,12 @@ class EventsTests(unittest.TestCase):
             self.assertEqual({event_type: '1.0.0'}, self.active('a'))
             self.assertEqual({}, self.active('b'))
             events.clear(event_type, 'a')
+
+    def test_main_thread_does_not_wait_for_workers(self):
+        events.add(events.INSTALL, 'a', '1.0.0')
+        with mock.patch.object(events, '__lock', WorkerLock(getattr(events, '__lock').lock)):
+            self.assertEqual({events.INSTALL: '1.0.0'}, self.active('a'))
+            events.clear(events.INSTALL, 'a', future=True)
 
     def test_clear_in_future(self):
         # gives plugins time to load after being installed
