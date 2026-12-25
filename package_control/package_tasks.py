@@ -275,6 +275,12 @@ class PackageTaskRunner(PackageDisabler):
 
         # prevent predefined packages from being removed
         packages -= self.manager.predefined_packages()
+        if not packages:
+            message = 'There are no packages to remove'
+            console_write(message)
+            if progress:
+                progress.finish(message)
+            return
 
         num_packages = len(packages)
         if num_packages == 1:
@@ -307,14 +313,19 @@ class PackageTaskRunner(PackageDisabler):
             required_libraries = self.manager.find_required_libraries()
             self.manager.cleanup_libraries(required_libraries=required_libraries)
 
-            if num_packages == 1:
-                message = 'Package {} successfully removed'.format(list(packages)[0])
-            elif num_packages == num_success:
-                message = 'All {}packages successfully removed'.format(package_kind)
+            if num_packages == num_success:
+                if num_packages > 1:
+                    message = 'All {}packages successfully removed'.format(package_kind)
+                else:
+                    message = 'Package {} successfully removed'.format(list(packages)[0])
                 console_write(message)
             else:
-                message = '{} of {} {}packages successfully removed'.format(
+                message = '{} of {} {}packages successfully removed. '.format(
                     num_success, num_packages, package_kind)
+                if deferred:
+                    message += 'Restart Sublime Text to remove the remaining ones.'
+                else:
+                    message += 'See console for details.'
                 console_write(message)
 
             if progress:

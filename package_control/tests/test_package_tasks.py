@@ -269,8 +269,36 @@ class RunTasksTests(SandboxTestCase):
         self.add_packed('a', {}, version='1.0.0')
         self.add_packed('b', {}, version='1.0.0')
         runner = self.runner()
-        runner.remove_packages(['a', 'b'])
+        runner.remove_packages(['a', 'b'], progress=self.progress)
         self.assertEqual({'b'}, runner.manager.list_packages())
+        self.assertEqual('Package a successfully removed', self.final_message())
+
+        self.progress.reset_mock()
+        self.disabled.clear()
+        runner.remove_packages(['b'], progress=self.progress)
+        self.assertEqual({'b'}, runner.manager.list_packages())
+        self.assertEqual({}, self.disabled)
+        self.assertEqual('There are no packages to remove', self.final_message())
+
+    def test_failed_removal_is_not_reported_as_success(self):
+        self.add_packed('a', {}, version='1.0.0')
+        self.add_packed('b', {}, version='1.0.0')
+        runner = self.runner()
+        remove_package = runner.manager.remove_package
+        for result, hint in ((False, 'See console for details.'),
+                             (None, 'Restart Sublime Text to remove the remaining ones.')):
+            runner.manager.remove_package = lambda name: result
+            self.progress.reset_mock()
+            runner.remove_packages('a', progress=self.progress)
+            self.assertEqual('0 of 1 packages successfully removed. ' + hint, self.final_message())
+            self.preferences.clear()
+            self.pc_settings.clear()
+
+        runner.manager.remove_package = lambda name: name != 'a' and remove_package(name)
+        self.progress.reset_mock()
+        runner.remove_packages(['a', 'b'], progress=self.progress)
+        self.assertTrue(self.final_message().startswith('1 of 2 packages successfully removed.'))
+        self.assertEqual({'a'}, runner.manager.list_packages())
 
     def test_satisfy_packages(self):
         self.pc_settings['installed_packages'] = ['installed', 'missing']
