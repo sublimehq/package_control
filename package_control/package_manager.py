@@ -1080,11 +1080,14 @@ class PackageManager:
 
         :return: bool if the package was successfully installed or None
                  if the package needs to be cleaned up on the next restart
-                 and should not be re-enabled
+                 and should not be re-enabled.
+                 ``False`` is also returned, if pulling changes of a VCS package
+                 failed, no matter whether an overridden package was upgraded.
         """
 
         # Handle VCS packages first as those might not be registered
         # in one of the repositories or channels.
+        vcs_result = True
         upgrader = self.instantiate_upgrader(package_name)
         if upgrader:
             # We explicitly don't support the "libraries" key when dealing
@@ -1110,13 +1113,14 @@ class PackageManager:
                 )
                 return False
 
-            result = upgrader.run()
+            vcs_result = upgrader.run()
 
             # We are done here, if the package is an unmanaged VCS package.
-            # Otherwise the package might just be an override.
+            # Otherwise the package might just be an override. Its *.sublime-package
+            # is upgraded even if pulling failed, as it may be incompatible or outdated.
             if not zip_file_exists(package_name, 'package-metadata.json'):
-                console_write('Upgraded %s', package_name)
-                return result
+                console_write('Upgraded %s' if vcs_result else 'Failed to upgrade %s', package_name)
+                return vcs_result
 
         # package is to be renamed during upgrade
         old_package_name = package_name
@@ -1411,7 +1415,7 @@ class PackageManager:
                 (package_name, new_version)
             )
 
-        return True
+        return vcs_result
 
     def rename_package(self, package_name, new_package_name):
         """
