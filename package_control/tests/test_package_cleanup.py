@@ -7,7 +7,7 @@ from .. import package_cleanup, sys_path
 from ..library import Library, list_all
 from ..operation_lock import OperationLock
 from ..package_cleanup import PackageCleanup
-from ._fakes import OLD, PYTHON, SandboxTestCase, add_files, archive, package, release
+from ._fakes import FRESH, OLD, PYTHON, SandboxTestCase, add_files, archive, package, release
 
 URL = release('2.0.0', OLD)['url']
 
@@ -70,7 +70,7 @@ class PendingPackagesTests(CleanupTestCase):
         for marker in ('package-control.cleanup', 'package-control.reinstall'):
             self.add_unpacked('a', {marker: '', 'a.py': ''})
             for name in ('clear_directory', 'delete_directory'):
-                self.patch(package_cleanup, name, lambda path: os.remove(os.path.join(path, marker)))
+                self.patch(package_cleanup, name, lambda path, *args: os.remove(os.path.join(path, marker)))
             cleanup = self.cleanup('a')
             cleanup.cleanup_pending_packages()
             self.assertEqual({'a'}, cleanup.failed_cleanup)
@@ -88,12 +88,51 @@ class PendingPackagesTests(CleanupTestCase):
             set(self.read_unpacked('a')) - {'.python-version'}
         )
 
+    def test_reinstall_completes_deferred_upgrade(self):
+        self.add_unpacked('a', {
+            'package-control.reinstall': '',
+            'package-metadata.json': '{"name": "a", "version": "1.0.0", "install_time": 1234}',
+        })
+        cleanup = self.cleanup('a')
+        self.assertEqual({'a'}, cleanup.cleanup_pending_packages())
+        metadata = json.loads(self.read_packed('a')['package-metadata.json'].decode('utf-8'))
+        self.assertEqual(('2.0.0', 1234), (metadata['version'], metadata['install_time']))
+        self.assertIn('upgrade_time', metadata)
+        self.assertFalse(os.path.exists(self.package_path('a')))
+
+    def test_reinstall_prefers_mature_releases(self):
+        for expected, version, releases in (
+            ('2.0.0', '1.0.0', [release('3.0.0', FRESH), release('2.0.0', OLD)]),
+            ('3.0.0', '1.0.0', [release('3.0.0', OLD), release('2.0.0', OLD)]),
+            # don't restore or downgrade a replaced version
+            ('3.0.0', '2.0.0', [release('3.0.0', FRESH), release('2.0.0', OLD)]),
+            ('3.0.0', '2.1.0', [release('3.0.0', FRESH), release('2.0.0', OLD)]),
+            # something needs to be installed
+            ('3.0.0', '1.0.0', [release('3.0.0', FRESH)]),
+            # new installations are not restricted
+            ('3.0.0', None, [release('3.0.0', FRESH), release('2.0.0', OLD)]),
+        ):
+            self.add_unpacked('a', {'package-control.reinstall': ''}, version=version)
+            cleanup = self.cleanup(auto_upgrade_min_age=36)
+            cleanup.manager.registry.packages['a'] = package('a', *releases)
+            for info in releases:
+                self.downloads[info['url']] = archive({'new.py': ''})
+            cleanup.cleanup_pending_packages()
+            self.assertEqual(expected, cleanup.manager.get_version('a'))
+            cleanup.manager.delete_package('a')
+
     def test_failed_reinstall_is_retried_at_next_start(self):
         self.add_unpacked('a', {'package-control.reinstall': '', 'old.py': ''})
-        cleanup = self.cleanup('a')
+        self.add_unpacked('b', {'package-control.reinstall': '', 'old.py': ''}, version='1.0.0')
+        self.pc_settings['installed_packages'] = ['a', 'b']
+        cleanup = self.cleanup('a', 'b')
         self.downloads.clear()
-        self.assertEqual({'a'}, cleanup.cleanup_pending_packages())
+        self.assertEqual({'a', 'b'}, cleanup.cleanup_pending_packages())
         self.assertEqual({'package-control.reinstall': b''}, self.read_unpacked('a'))
+        self.assertEqual({'package-control.reinstall', 'package-metadata.json'}, set(self.read_unpacked('b')))
+
+        self.assertEqual({'a', 'b'}, self.cleanup('a', 'b').cleanup_pending_packages())
+        self.assertEqual(['a.sublime-package', 'b.sublime-package'], sorted(os.listdir(self.installed_packages_dir)))
 
     def test_directory_renamed_by_user_becomes_unmanaged(self):
         self.add_unpacked('fork', {'package-metadata.json': '{"name": "a", "version": "1.0.0"}', 'a.py': ''})
