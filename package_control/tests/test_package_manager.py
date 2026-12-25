@@ -726,6 +726,22 @@ class UsageTests(InstallTestCase):
         self.assertIn('pkg=a', new)
         self.assertIn('type=install', new)
 
+    def test_servers_are_independent(self):
+        class Downloads(dict):
+            def __missing__(self, url):
+                if 'new.' in url:
+                    return b'OK'
+                if response is None:
+                    raise KeyError(url)
+                return response
+
+        self.downloads = Downloads()
+        for response in (None, b'', b'\xff', b'[]', b'{}', b'{"result": "error"}'):
+            self.requests.clear()
+            self.manager(submit_usage=True, **self.SETTINGS).record_usage({'package': 'a', 'operation': 'install'})
+            self.assertEqual(['https://old.example.com', 'https://new.example.com'],
+                             [url.split('?')[0] for url in self.requests], response)
+
     def test_unreachable_server_does_not_cause_install_to_fail(self):
         self.downloads[URL] = archive({'plugin.py': ''})
         manager = self.manager([package('a', release('2.0.0', OLD))], submit_usage=True, **self.SETTINGS)
