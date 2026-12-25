@@ -29,7 +29,12 @@ class GitUpgraderIncomingTests(unittest.TestCase):
         self.upgrader = GitUpgrader(None, ["pull", "--ff-only", "--quiet"], self.clone, 0, False)
 
     def git(self, cwd, *args):
-        subprocess.check_output(["git"] + list(args), cwd=cwd, stderr=subprocess.STDOUT)
+        startupinfo = None
+        if os.name == 'nt':
+            startupinfo = subprocess.STARTUPINFO()
+            startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+
+        subprocess.check_output(["git"] + list(args), cwd=cwd, stderr=subprocess.STDOUT, startupinfo=startupinfo)
 
     def commit(self, cwd):
         self.git(
