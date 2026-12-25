@@ -38,9 +38,9 @@ class NotificationTestCase(unittest.TestCase):
 class UpdateNotificationTests(NotificationTestCase):
     def test_publish_counts_packages(self):
         self.notification.publish(["a"])
-        self.assertEqual("Package Control: 1 package update available", self.status)
+        self.assertEqual("1 package update available", self.status)
         self.notification.publish(["a", "b"])
-        self.assertEqual("Package Control: 2 package updates available", self.status)
+        self.assertEqual("2 package updates available", self.status)
 
     def test_publish_nothing_clears_status(self):
         self.notification.publish(["a"])
@@ -95,7 +95,7 @@ class UpdateNotificationTests(NotificationTestCase):
     def test_discard_updates_count(self):
         self.notification.publish(["a", "b"])
         self.notification.discard(["a"])
-        self.assertEqual("Package Control: 1 package update available", self.status)
+        self.assertEqual("1 package update available", self.status)
         self.notification.discard(["b"])
         self.assertIsNone(self.status)
 
@@ -103,7 +103,7 @@ class UpdateNotificationTests(NotificationTestCase):
         self.notification.publish(["a", "b"])
         self.view.status.clear()
         self.new_notification().restore(installed={"a"})
-        self.assertEqual("Package Control: 1 package update available", self.status)
+        self.assertEqual("1 package update available", self.status)
 
     def test_discard_after_restore_ignores_removed_packages(self):
         self.notification.publish(["a", "b"])
@@ -116,7 +116,7 @@ class UpdateNotificationTests(NotificationTestCase):
         self.notification.publish(["a", "b"])
         os.remove(self.path)
         self.notification.discard(["a"])
-        self.assertEqual("Package Control: 1 package update available", self.status)
+        self.assertEqual("1 package update available", self.status)
         self.assertEqual({"b"}, PendingUpdates(self.path).load())
 
     def test_discard_displays_nothing_unless_restored(self):
@@ -331,7 +331,7 @@ class AutomaticUpgraderTests(NotificationTestCase):
         # e.g. last run installed updates, before mode was changed
         self.notification.publish(["b"])
         self.notification.clear()
-        for mode, expected in ((True, None), ("notify", "Package Control: 1 package update available")):
+        for mode, expected in ((True, None), ("notify", "1 package update available")):
             upgrader = self.upgrader({"auto_upgrade": mode}, next_run=4102444800, packages=packages)
             upgrader.run()
             self.assertEqual(expected, self.status)
