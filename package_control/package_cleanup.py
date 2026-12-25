@@ -317,7 +317,7 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
                         package_name
                     )
 
-            except (OSError, KeyError, ValueError):
+            except (OSError, KeyError, TypeError, ValueError):
                 pass
 
             found_packages.add(package_name)

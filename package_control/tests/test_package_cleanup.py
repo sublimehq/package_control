@@ -102,6 +102,12 @@ class PendingPackagesTests(CleanupTestCase):
         self.assertEqual({'a.py': b''}, self.read_unpacked('fork'))
         self.assertTrue(self.manager().is_managed('b'))
 
+    def test_malformed_metadata(self):
+        for content in (b'{', b'{}', b'\xff', b'[]', b'null'):
+            self.add_unpacked('a', {'package-metadata.json': content})
+            self.assertEqual({'a'}, self.cleanup().cleanup_pending_packages())
+            self.assertEqual({'package-metadata.json': content}, self.read_unpacked('a'))
+
 
 class SynchronizePackagesTests(CleanupTestCase):
     def setUp(self):

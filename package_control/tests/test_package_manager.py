@@ -465,6 +465,16 @@ class PackageInformationTests(SandboxTestCase):
         self.assertFalse(manager.is_managed('unmanaged'))
         self.assertEqual({}, manager.get_metadata('malformed'))
 
+    def test_malformed_metadata(self):
+        manager = self.manager()
+        for add_package in (self.add_packed, self.add_unpacked):
+            for content in (b'', b'{', b'\xff', b'[]', b'null', b'"text"', b'1'):
+                add_package('a', {'package-metadata.json': content})
+                self.assertEqual({}, manager.get_metadata('a'), content)
+                self.assertEqual('unknown version', manager.get_version('a'))
+                self.assertEqual(set(), manager.get_libraries('a'))
+                self.assertTrue(manager.is_compatible('a'))
+
     def test_is_compatible(self):
         manager = self.manager()
         for compatible, metadata in (
