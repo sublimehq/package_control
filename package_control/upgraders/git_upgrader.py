@@ -91,7 +91,7 @@ class GitUpgrader(VcsUpgrader):
         """
         Updates the repository with remote changes
 
-        :return: False or error, or True on success
+        :return: False on error, or True on success
         """
 
         binary = self.retrieve_binary()
@@ -106,10 +106,11 @@ class GitUpgrader(VcsUpgrader):
         args.extend(self.update_command)
         args.extend([info['remote'], info['remote_branch']])
         result = self.execute(args, self.working_copy, meaningful_output=True)
-        if result is not False:
-            cache_key = self.working_copy + '.incoming'
-            set_cache(cache_key, None, 0)
+        if result is False:
+            return False
 
+        cache_key = self.working_copy + '.incoming'
+        set_cache(cache_key, None, 0)
         return True
 
     def incoming(self):
@@ -132,9 +133,15 @@ class GitUpgrader(VcsUpgrader):
         if res is False:
             return False
 
-        args = [binary, 'log', '--']
-        args.append('..{}/{}'.format(info['remote'], info['remote_branch']))
-        output = self.execute(args, self.working_copy, meaningful_output=True)
+        # `git log` fails, if the remote branch no longer exists.
+        # In this case `rev-parse -q` exits with 1 without any output.
+        remote_ref = 'refs/remotes/{}/{}'.format(info['remote'], info['remote_branch'])
+        args = [binary, 'rev-parse', '-q', '--verify', remote_ref]
+        output = self.execute(args, self.working_copy, ignore_errors='^$')
+        if output:
+            # Note: Revisions must precede `--` as everything after it is interpreted as path.
+            args = [binary, 'log', '..' + remote_ref, '--']
+            output = self.execute(args, self.working_copy, meaningful_output=True)
         if output is False:
             return False
 

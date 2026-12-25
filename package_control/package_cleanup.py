@@ -369,7 +369,8 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
                                 reenable_packages.remove(package_name)
 
                             # handle as compatible if update didn't explicitly fail
-                            if result is not False:
+                            # Note: Never remove working copies, just because of e.g. being offline.
+                            if result is not False or self.manager.is_vcs_package(package_name):
                                 incompatible_packages.remove(package_name)
 
                         except Exception as e:
