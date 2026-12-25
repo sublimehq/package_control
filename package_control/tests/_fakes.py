@@ -234,7 +234,7 @@ class SandboxTestCase(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         # Temporary directories are symlinked on MacOS and may be short 8.3 paths on
-        # Windows, both of which aren't touched by `clear_directory()`.
+        # Windows. Resolve them, as tests compare paths.
         self.data_dir = sys_path.longpath(os.path.realpath(tmp.name))
         self.packages_dir = self.make_dir('Packages')
         self.installed_packages_dir = self.make_dir('Installed Packages')

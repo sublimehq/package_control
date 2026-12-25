@@ -70,6 +70,27 @@ class SymlinkTests(SandboxTestCase):
         self.assertFalse(os.path.lexists(link))
         self.assertEqual({'a.txt': b'a'}, read_files(self.target))
 
+    def test_symlinked_directory_is_not_cleared(self):
+        link = os.path.join(self.data_dir, 'link')
+        os.symlink(self.target, link)
+        clear_directory(link)
+        self.assertTrue(os.path.islink(link))
+        self.assertEqual({'a.txt': b'a'}, read_files(self.target))
+
+    def test_symlinked_parent_directory(self):
+        real_parent = self.make_dir('real parent')
+        parent = os.path.join(self.data_dir, 'parent')
+        os.symlink(real_parent, parent)
+        for function in (clear_directory, delete_directory):
+            path = os.path.join(parent, 'directory')
+            add_files(path, {'a.txt': '', 'b/c.txt': ''})
+            os.symlink(self.target, os.path.join(path, 'link'))
+            os.symlink(self.target, os.path.join(path, 'b', 'link'))
+            self.assertTrue(function(path))
+            self.assertEqual([] if function is delete_directory else ['directory'], os.listdir(real_parent))
+            self.assertEqual({}, read_files(real_parent))
+            self.assertEqual({'a.txt': b'a'}, read_files(self.target))
+
     def test_nested_symlink_is_removed_without_its_target(self):
         path = self.make_dir('directory')
         os.symlink(self.target, os.path.join(path, 'link'))
