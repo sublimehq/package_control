@@ -130,7 +130,7 @@ class InstalledLibraryTests(LibraryTestCase):
 
 class InstallLibraryTests(LibraryTestCase):
     def install(self, files, version='1.0.0', **release_info):
-        self.downloads[URL.format(version)] = archive(files)
+        self.downloads[URL.format(version)] = files if isinstance(files, bytes) else archive(files)
         info = dict(release(version, OLD), **release_info)
         manager = self.manager(libraries=[{'name': 'foo', 'releases': [info]}], debug=True)
         return manager.install_library(self.foo)
@@ -227,6 +227,7 @@ class InstallLibraryTests(LibraryTestCase):
             (wheel('foo', '2.0.0', {'foo.py': ''}), {'url': 'https://example.com/missing.zip'}),
             (wheel('foo', '2.0.0', {'foo.py': ''}, 'Requires-Python: <3.0\n'), {}),
             ({'../foo.py': '', 'all/foo.py': ''}, {}),
+            (archive(wheel('foo', '2.0.0', {'foo.py': 'content'})).replace(b'content', b'damaged'), {}),
             ({'amiga/foo.py': '', 'foo.py': ''}, {}),
         ):
             self.assertFalse(self.install(content, version='2.0.0', **release_info))

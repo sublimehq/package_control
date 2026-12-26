@@ -665,7 +665,15 @@ class PackageManager:
                     console_write('Rejected download for "%s" due to checksum mismatch!', name)
                     return False
 
-            return zipfile.ZipFile(BytesIO(content))
+            package_zip = zipfile.ZipFile(BytesIO(content))
+
+            # Verify all files in advance, as an error while extracting them would
+            # leave an incomplete package, after the installed one has been removed.
+            corrupt_file = package_zip.testzip()
+            if corrupt_file:
+                raise zipfile.BadZipfile('"{}" is corrupt'.format(corrupt_file))
+
+            return package_zip
 
         except DownloaderException as e:
             console_write(
@@ -676,12 +684,13 @@ class PackageManager:
             )
             return False
 
-        except zipfile.BadZipfile:
+        except Exception as e:
+            # Note: Depending on compression, `zipfile` raises various exceptions.
             console_write(
                 '''
-                Failed to unzip the file for "%s"
+                Failed to unzip the file for "%s": %s
                 ''',
-                name
+                (name, e)
             )
             return False
 

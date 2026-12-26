@@ -160,12 +160,17 @@ class InstallPackedPackageTests(InstallTestCase):
     def test_failure_while_writing_archive_keeps_installed_version(self):
         self.add_packed('a', {'plugin.py': 'old'}, version='1.0.0')
         files = self.read_packed('a')
+        writestr = zipfile.ZipFile.writestr
+
+        def fail_to_write(self, name, *args):
+            if name == 'plugin.py':
+                raise OSError(28, 'No space left on device')
+            return writestr(self, name, *args)
+
         content = archive({'other.py': '', 'plugin.py': 'content'})
-        try:
-            # Note: Whether it raises an exception or returns `False` is irrelevant here.
-            self.assertIs(False, self.install(content.replace(b'content', b'damaged')))
-        except zipfile.BadZipfile:
-            pass
+        self.patch(zipfile.ZipFile, 'writestr', fail_to_write)
+        with self.assertRaises(OSError):
+            self.install(content)
         self.assertEqual(files, self.read_packed('a'))
 
 
@@ -261,6 +266,21 @@ class RejectPackageTests(InstallTestCase):
 
     def test_corrupt_archive(self):
         self.assert_rejected(b'no zip archive')
+
+    def test_corrupt_files_within_archive(self):
+        for marker in ('other.py', '.no-sublime-package'):
+            # wrong checksum
+            content = archive({marker: '', 'plugin.py': 'content'})
+            self.assert_rejected(content.replace(b'content', b'damaged'))
+
+            # invalid compressed data
+            data = io.BytesIO()
+            with zipfile.ZipFile(data, 'w', zipfile.ZIP_DEFLATED) as fobj:
+                fobj.writestr(marker, '')
+                fobj.writestr('plugin.py', bytes(range(256)) * 10)
+                offset = fobj.getinfo('plugin.py').header_offset + 30 + len('plugin.py')
+            content = data.getvalue()
+            self.assert_rejected(content[:offset] + b'\xff' * 10 + content[offset + 10:])
 
     def test_failed_download(self):
         self.assert_rejected({}, url='https://example.com/missing.zip')
