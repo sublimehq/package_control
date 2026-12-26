@@ -112,7 +112,7 @@ class InstalledLibraryTests(LibraryTestCase):
         self.assertFalse(self.manager().remove_library(lib))
 
     def test_remove_never_deletes_files_outside_of_library_directory(self):
-        for path in ('../outside.txt', '../../outside.txt', '/outside.txt'):
+        for path in ('../outside.txt', '../../outside.txt', '/outside.txt', 'C:/outside.txt', './outside.txt'):
             add_files(self.data_dir, {'outside.txt': '', 'Lib/outside.txt': '', 'Lib/other/module.py': ''})
             self.add_library('bar', '1.0.0', {'bar.py': ''})
             self.add_library('foo', '1.0.0', {'foo.py': ''})
@@ -120,9 +120,10 @@ class InstalledLibraryTests(LibraryTestCase):
             with open(record, 'a', encoding='utf-8') as fobj:
                 fobj.write(path + ',sha256=0,0\n')
 
-            # Note: Whether such libraries can be removed is irrelevant here.
-            self.manager().remove_library(library.find_installed(self.foo))
+            self.assertTrue(self.manager().remove_library(library.find_installed(self.foo)), path)
+            self.assertIsNone(library.find_installed(self.foo))
             files = read_files(self.data_dir)
+            self.assertNotIn(os.path.basename(self.lib_dir) + '/foo.py', files)
             for name in ('outside.txt', 'Lib/outside.txt', 'Lib/other/module.py'):
                 self.assertIn(name, files, path)
             self.assertIsNotNone(library.find_installed(Library('bar', PYTHON)), path)
