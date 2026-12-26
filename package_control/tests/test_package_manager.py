@@ -384,6 +384,34 @@ class RenamePackageTests(InstallTestCase):
         self.assertTrue(self.manager().rename_package('old', 'new'))
         self.assertEqual(['new.sublime-package'], os.listdir(self.installed_packages_dir))
 
+    def test_existing_directory_is_kept(self):
+        self.add_unpacked('old', {'a.txt': 'old', 'old.txt': ''})
+        self.add_unpacked('new', {'a.txt': 'new'})
+        self.assertTrue(self.manager().rename_package('old', 'new'))
+        self.assertEqual(['new'], os.listdir(self.packages_dir))
+        self.assertEqual({'a.txt': b'new'}, self.read_unpacked('new'))
+        self.assertEqual({'old/a.txt': b'old', 'old/old.txt': b''}, self.backups())
+
+    @unittest.skipIf(os.name == 'nt', 'Creating symlinks requires privileges on Windows')
+    def test_existing_directory_is_kept_if_one_is_a_symlink(self):
+        target = self.make_dir('working copy')
+        add_files(target, {'a.txt': 'linked'})
+        for link, directory in (('old', 'new'), ('new', 'old')):
+            os.symlink(target, self.package_path(link))
+            self.add_unpacked(directory, {'a.txt': 'regular'})
+            self.assertTrue(self.manager().rename_package('old', 'new'))
+            self.assertEqual(['new'], os.listdir(self.packages_dir))
+            self.assertEqual(b'regular' if directory == 'new' else b'linked', self.read_unpacked('new')['a.txt'])
+            self.assertEqual({'a.txt': b'linked'}, read_files(target))
+            package_manager.delete_directory(self.package_path('new'))
+
+    def test_failure_is_not_ignored(self):
+        self.add_unpacked('old', {'a.txt': ''})
+        self.patch(os, 'rename', fail)
+        with self.assertRaises(PermissionError):
+            self.manager().rename_package('old', 'new')
+        self.assertEqual({'a.txt': b''}, self.read_unpacked('old'))
+
     def test_user_package_is_protected(self):
         self.add_unpacked('User', {'a.txt': ''})
         self.assertFalse(self.manager().rename_package('User', 'new'))
