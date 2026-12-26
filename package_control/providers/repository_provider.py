@@ -257,7 +257,8 @@ class RepositoryProvider(BaseProvider):
             return None
 
         if any(c in lib["name"] for c in '/\\:*?"<>|'):
-            raise InvalidPackageNameException(lib["name"])
+            self.broken_libraries[lib["name"]] = InvalidPackageNameException(lib["name"])
+            return None
 
         valid_releases = []
         for release in lib.get("releases", []):
@@ -415,7 +416,8 @@ class RepositoryProvider(BaseProvider):
                 return None
 
         if any(c in pkg["name"] for c in '/\\:*?"<>|'):
-            raise InvalidPackageNameException(pkg["name"])
+            self.broken_packages[pkg["name"]] = InvalidPackageNameException(pkg["name"])
+            return None
 
         valid_releases = []
         for release in pkg.get("releases", []):
