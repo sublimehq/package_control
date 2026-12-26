@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import os
+import unittest
 
 import sublime
 
@@ -82,6 +83,16 @@ class InstalledLibraryTests(LibraryTestCase):
         library.remove(library.find_installed(self.foo))
         self.assertEqual({'bar', 'bar-1.0.0.dist-info'}, set(os.listdir(self.lib_dir)))
         self.assertEqual({'bar/a.pyc'}, set(read_files(cache_dir)))
+
+    @unittest.skipIf(os.name == 'nt', 'Creating symlinks requires privileges on Windows')
+    def test_remove_from_symlinked_directory(self):
+        lib_dir = os.path.join(self.data_dir, 'Lib')
+        real_lib_dir = os.path.join(self.data_dir, 'Real Lib')
+        os.rename(lib_dir, real_lib_dir)
+        os.symlink(real_lib_dir, lib_dir)
+        self.add_library('foo', '1.0.0', {'foo/__init__.py': '', 'foo/sub/a.py': ''})
+        self.assertTrue(self.manager().remove_library(library.find_installed(self.foo)))
+        self.assertEqual([], os.listdir(self.lib_dir))
 
     def test_remove_locked_files(self):
         # native modules can't be deleted on Windows, while being loaded
