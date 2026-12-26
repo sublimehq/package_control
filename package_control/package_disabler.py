@@ -236,11 +236,11 @@ class PackageDisabler:
         with PackageDisabler.lock:
             settings = sublime.load_settings(preferences_filename())
             ignored_at_start = load_list_setting(settings, IGNORED_PACKAGES)
-            ignored = set()
+            ignored = set(ignored_at_start)
 
             pc_settings = sublime.load_settings(pc_settings_filename())
             in_process_at_start = load_list_setting(pc_settings, IN_PROCESS_PACKAGES)
-            in_process = set()
+            in_process = set(in_process_at_start)
 
             need_restore = False
             affected = set()
@@ -255,21 +255,21 @@ class PackageDisabler:
 
                 disabled = packages - (ignored_at_start - in_process_at_start)
                 affected |= disabled
-                ignored |= ignored_at_start | disabled
+                ignored |= disabled
 
                 # Clear packages from in-progress when disabling them, otherwise
                 # they automatically get re-enabled the next time Sublime Text starts
                 if action == PackageDisabler.DISABLE:
-                    in_process |= in_process_at_start - packages
+                    in_process -= packages
 
                 # Make sure to re-enable installed or removed packages,
                 # even if they were disabled before.
                 elif action == PackageDisabler.INSTALL or action == PackageDisabler.REMOVE:
-                    in_process |= in_process_at_start | packages
+                    in_process |= packages
 
                 # Keep disabled packages disabled after update
                 else:
-                    in_process |= in_process_at_start | disabled
+                    in_process |= disabled
 
                 # Derermine whether to Backup old color schemes, syntaxes and theme for later restore.
                 # If False, reset to defaults only.
