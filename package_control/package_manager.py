@@ -2018,15 +2018,12 @@ class PackageManager:
 
             try:
                 result = http_get(url, self.settings, 'Error submitting usage information.')
-            except (DownloaderException) as e:
-                console_write(e)
-                return
-
-            try:
                 result = json.loads(result.decode('utf-8'))
                 if result['result'] != 'success':
                     raise ValueError()
-            except (ValueError):
+            except (DownloaderException) as e:
+                console_write(e)
+            except (KeyError, TypeError, ValueError):
                 console_write(
                     '''
                     Error submitting usage information for %s
