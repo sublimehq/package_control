@@ -194,7 +194,7 @@ class PackageRegistry:
 
         # determine renamed packages
         renamed_packages = {}
-        for package in self.packages.values():
+        for package in supported_packages.values():
             if "previous_names" not in package:
                 continue
 
