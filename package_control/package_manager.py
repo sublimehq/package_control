@@ -698,6 +698,9 @@ class PackageManager:
         """
         If all files in a zip file are contained in a single folder
 
+        Empty and "." path components are removed from file names, so all of them
+        start with the returned folder name.
+
         :param name:
             The name of the package or library
 
@@ -733,13 +736,17 @@ class PackageManager:
                 )
                 return False
 
-            split_paths.append(path.split(sep))
+            split_path = [c for c in path.split(sep) if c and c != curdir]
+            split_paths.append(split_path)
+
+            # Note: `zipfile` uses `ZipInfo.orig_filename` to verify the archive
+            info.filename = sep.join(split_path)
+            zf.NameToInfo[info.filename] = info
 
         # An archive containing at most one file can't have a common directory
         if len(split_paths) < 2:
             return ''
 
-        split_paths = [[c for c in s if c and c != curdir] for s in split_paths]
         s1 = min(split_paths)
         s2 = max(split_paths)
         common = s1
