@@ -196,7 +196,7 @@ class PackageDisabler:
         if metadata_json:
             try:
                 return json.loads(metadata_json).get('version', 'unknown version')
-            except (ValueError):
+            except (AttributeError, ValueError):
                 console_write(
                     '''
                     An error occurred while trying to parse package metadata for %s.

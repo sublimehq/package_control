@@ -209,14 +209,18 @@ class PackageManager:
         metadata_json = read_package_file(package_name, 'package-metadata.json')
         if metadata_json:
             try:
-                return json.loads(metadata_json)
+                metadata = json.loads(metadata_json)
+                if isinstance(metadata, dict):
+                    return metadata
             except (ValueError):
-                console_write(
-                    '''
-                    Failed to parse package metadata for "%s"
-                    ''',
-                    package_name
-                )
+                pass
+
+            console_write(
+                '''
+                Failed to parse package metadata for "%s"
+                ''',
+                package_name
+            )
 
         return {}
 

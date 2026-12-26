@@ -39,6 +39,11 @@ class ReadPackageFileTests(SandboxTestCase):
         self.add_packed('undecodable', {'a.txt': b'\xff'})
         self.assertIs(False, package_io.read_package_file('undecodable', 'a.txt'))
 
+    def test_unreadable_files(self):
+        self.add_unpacked('a', {'a.txt': b'\xff', 'sub/a.txt': ''})
+        self.assertIs(False, package_io.read_package_file('a', 'a.txt'))
+        self.assertIs(False, package_io.read_package_file('a', 'sub'))
+
     def test_package_file_exists(self):
         self.add_packed('a', {'packed.txt': ''})
         self.add_unpacked('a', {'unpacked.txt': ''})

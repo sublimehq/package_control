@@ -94,6 +94,17 @@ class IgnoredPackagesTests(DisablerTestCase):
             self.assertEqual([], self.in_process)
             self.assertEqual([(event, 'a', '1.0.0') for event in events], self.events)
 
+    def test_packages_with_malformed_metadata(self):
+        for content in (b'{', b'\xff', b'[]', b'null'):
+            self.add_unpacked('a', {'package-metadata.json': content})
+            self.events.clear()
+            for function in (PackageDisabler.disable_packages, PackageDisabler.reenable_packages):
+                function({PackageDisabler.UPGRADE: 'a'})
+            self.assertEqual(['Vintage'], self.ignored)
+            self.assertEqual(
+                [('pre_upgrade', 'a', 'unknown version'), ('post_upgrade', 'a', 'unknown version')], self.events
+            )
+
     def test_upgrade_keeps_package_disabled_by_user(self):
         actions = {PackageDisabler.UPGRADE: {'a', 'Vintage'}}
         self.assertEqual({'a'}, PackageDisabler.disable_packages(actions))

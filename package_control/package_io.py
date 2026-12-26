@@ -214,8 +214,19 @@ def _read_regular_file(package, relative_path, binary=False):
     file_path = _get_regular_file_path(package, relative_path)
 
     mode, encoding = ('rb', None) if binary else ('r', 'utf-8')
-    with open(file_path, mode=mode, encoding=encoding) as fobj:
-        return fobj.read()
+    try:
+        with open(file_path, mode=mode, encoding=encoding) as fobj:
+            return fobj.read()
+
+    except (OSError, UnicodeDecodeError) as e:
+        console_write(
+            '''
+            Unable to read file "%s" of package %s: %s
+            ''',
+            (relative_path, package, e)
+        )
+
+    return False
 
 
 def _read_zip_file(package, relative_path, binary=False):
