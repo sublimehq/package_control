@@ -15,6 +15,8 @@ from .package_io import (
     get_installed_package_path,
 )
 from .package_tasks import PackageTaskRunner
+from .package_version import PackageVersion
+from .release_age import ReleaseAgePolicy
 from .show_error import show_error, show_message
 
 
@@ -283,7 +285,9 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
             # Finish reinstalling packages that could not be upgraded due to in-use files
             reinstall_file = os.path.join(package_dir, 'package-control.reinstall')
             if os.path.exists(reinstall_file):
-                if not clear_directory(package_dir):
+                # Keep metadata of the replaced version, so it is still handled as upgrade.
+                metadata_file = os.path.normcase(os.path.join(package_dir, 'package-metadata.json'))
+                if not clear_directory(package_dir, {metadata_file}):
                     self.failed_cleanup.add(package_name)
                     create_empty_file(reinstall_file)
                     console_write(
@@ -294,7 +298,7 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
                         package_name
                     )
 
-                elif not self.install_package(package_name, unattended=True):
+                elif not self.reinstall_package(package_name):
                     create_empty_file(reinstall_file)
 
             # Convert unpacked managed package into unmanaged package,
@@ -323,6 +327,33 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
             found_packages.add(package_name)
 
         return found_packages
+
+    def reinstall_package(self, package_name):
+        """
+        Complete an installation or upgrade, which was deferred to next start.
+
+        More recent releases may have been published since then. As the user didn't ask for them,
+        they need to be old enough, unless there is no other release to upgrade to.
+
+        :param package_name:
+            The name of the package to reinstall
+
+        :return:
+            The result of ``PackageManager.install_package()``
+        """
+
+        policy = ReleaseAgePolicy()
+
+        replaced_version = self.installed_version(package_name)
+        package = self.manager.registry.get_package(package_name)
+        if replaced_version and package:
+            min_age_policy = ReleaseAgePolicy.from_settings(self.manager.settings)
+            release = min_age_policy.newest_mature(package['releases'])
+            if release and PackageVersion(release['version']) > replaced_version:
+                policy = min_age_policy
+
+        with self.manager.restrict_releases(policy):
+            return self.install_package(package_name, unattended=True)
 
     def migrate_incompatible_packages(self, found_packages):
         """

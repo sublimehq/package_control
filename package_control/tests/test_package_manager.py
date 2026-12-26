@@ -237,8 +237,27 @@ class InstallUnpackedPackageTests(InstallTestCase):
         self.add_unpacked('a', {'old.py': ''}, version='1.0.0')
         self.patch(shutil, 'copyfileobj', fail)
         self.assertIsNone(self.install({'.no-sublime-package': '', 'new.py': ''}))
-        self.assertEqual({'package-control.reinstall': b''}, self.read_unpacked('a'))
+        files = self.read_unpacked('a')
+        self.assertEqual({'package-control.reinstall', 'package-metadata.json'}, set(files))
+        self.assertEqual({'name': 'a', 'version': '1.0.0'}, self.metadata(files))
         self.assertIn('a/old.py', self.backups())
+
+        # there's no previous version to remember
+        self.assertIsNone(self.install({'.no-sublime-package': '', 'new.py': ''}, name='b'))
+        self.assertEqual({'package-control.reinstall': b''}, self.read_unpacked('b'))
+
+    def test_failed_extraction_of_renamed_package_is_deferred(self):
+        self.pc_settings['installed_packages'] = ['old']
+        self.add_unpacked('old', {}, version='1.0.0')
+        self.downloads[URL] = archive({'.no-sublime-package': '', 'new.py': ''})
+        manager = self.manager([package('new', release('2.0.0', OLD))])
+        manager.registry.packages['old'] = manager.registry.packages['new']
+        self.patch(shutil, 'copyfileobj', fail)
+        self.assertIsNone(manager.install_package('old'))
+        self.assertEqual({'name': 'new', 'version': '1.0.0'}, self.metadata(self.read_unpacked('new')))
+        self.assertEqual({'new'}, manager.list_packages())
+        # must not be removed as orphaned package at next start
+        self.assertEqual(['new'], self.pc_settings['installed_packages'])
 
     def test_new_version_is_not_mixed_with_leftovers(self):
         self.add_unpacked('a', {'old.py': ''}, version='1.0.0')

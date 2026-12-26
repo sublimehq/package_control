@@ -255,7 +255,7 @@ class UpdateStrategyTests(NotificationTestCase):
             self.notification.publish(["a", "b"])
             with patch_in_this_thread(package_cleanup.sys_path, "packages_path", lambda: tmp), \
                     patch_in_this_thread(package_cleanup.sys_path, "installed_packages_path", lambda: tmp), \
-                    patch_in_this_thread(package_cleanup, "clear_directory", lambda path: True):
+                    patch_in_this_thread(package_cleanup, "clear_directory", lambda path, ignored_files: True):
                 cleanup.cleanup_pending_packages()
         self.assertEqual({"b"}, PendingUpdates(self.path).load())
 

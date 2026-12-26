@@ -1351,15 +1351,15 @@ class PackageManager:
 
             # If upgrading failed, queue the package to upgrade upon next start
             if should_retry:
-                # Don't delete the metadata file, that way we have it
-                # when the reinstall happens, and the appropriate
-                # usage info can be sent back to the server.
                 # No need to handle symlink at this stage it was already removed
                 # and we are not working with symlink here any more.
                 clear_directory(package_dir)
 
                 reinstall_file = os.path.join(package_dir, 'package-control.reinstall')
                 create_empty_file(reinstall_file)
+
+                if is_upgrade:
+                    self._defer_upgrade(old_package_name, package_name, old_metadata)
 
                 console_write(
                     '''
@@ -1492,6 +1492,35 @@ class PackageManager:
             )
 
         return vcs_result
+
+    def _defer_upgrade(self, old_package_name, package_name, old_metadata):
+        """
+        Keep information about the replaced version, so it is still handled as upgrade,
+        when the package is reinstalled at next start.
+
+        :param old_package_name:
+            The name of the replaced package
+
+        :param package_name:
+            The name of the package to be reinstalled
+
+        :param old_metadata:
+            The metadata of the replaced package
+        """
+
+        # Requirements don't matter, as there are no files left, which could be incompatible.
+        metadata = {k: v for k, v in old_metadata.items() if k not in ('platforms', 'sublime_text')}
+        metadata['name'] = package_name
+        metadata_file = os.path.join(get_package_dir(package_name), 'package-metadata.json')
+        try:
+            with open(metadata_file, 'w', encoding='utf-8') as fp:
+                json.dump(metadata, fp)
+        except OSError as e:
+            console_write('Unable to keep metadata of package "%s": %s', (package_name, e))
+
+        # The directory has already been renamed and must not be removed as orphaned package.
+        if package_name != old_package_name:
+            self.update_installed_packages(add=package_name, remove=old_package_name, persist=False)
 
     def rename_package(self, package_name, new_package_name):
         """
