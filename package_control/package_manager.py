@@ -52,6 +52,19 @@ from .upgraders.hg_upgrader import HgUpgrader
 ZIP_UNIX_SYSTEM = 3
 
 
+def _library_version(version):
+    """
+    Libraries are versioned according to PEP440. Some use SemVer pre-release tags,
+    which only ``PackageVersion`` understands. It must not be used for all of them,
+    as it treats date based versions differently.
+    """
+
+    try:
+        return pep440.PEP440Version(version)
+    except pep440.PEP440InvalidVersionError:
+        return PackageVersion(version)
+
+
 class PackageManager:
 
     """
@@ -879,7 +892,7 @@ class PackageManager:
         if installed_library:
             installed_version = installed_library.dist_info.read_metadata().get('version')
             if installed_version:
-                installed_version = pep440.PEP440Version(installed_version)
+                installed_version = _library_version(installed_version)
 
         is_upgrade = installed_library is not None
         if is_upgrade and not installed_library.is_managed():
@@ -902,7 +915,7 @@ class PackageManager:
             if candidates:
                 # first found one is latest available
                 release = candidates[0]
-                available_version = pep440.PEP440Version(release['version'])
+                available_version = _library_version(release['version'])
 
         if available_version is None:
             is_unavailable = lib.name in self.registry.unavailable_libraries
@@ -936,13 +949,13 @@ class PackageManager:
 
         if is_upgrade:
             release = self.release_policy.newest_mature(candidates)
-            if release is None or installed_version >= pep440.PEP440Version(release['version']):
+            if release is None or installed_version >= _library_version(release['version']):
                 console_write(
                     'Holding back update of library "%s" for Python %s, until it is old enough',
                     (lib.name, lib.python_version)
                 )
                 return True
-            available_version = pep440.PEP440Version(release['version'])
+            available_version = _library_version(release['version'])
 
         lib_path = sys_path.lib_paths()[lib.python_version]
         tmp_dir = sys_path.longpath(tempfile.mkdtemp(''))
