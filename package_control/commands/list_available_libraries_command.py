@@ -1,11 +1,11 @@
 import html
-import re
 import threading
 from datetime import datetime
 
 import sublime
 import sublime_plugin
 
+from .. import text
 from ..activity_indicator import ActivityIndicator
 from ..console_write import console_write
 from ..package_manager import PackageManager
@@ -50,6 +50,11 @@ class ListAvailableLibrariesCommand(sublime_plugin.ApplicationCommand):
         threading.Thread(target=show_quick_panel).start()
 
     @staticmethod
+    def description(info):
+        description = info.get("description")
+        return description if isinstance(description, str) else ""
+
+    @staticmethod
     def latest_releases(releases):
         versions = []
         for pyver in python_versions():
@@ -83,7 +88,7 @@ class ListAvailableLibrariesCommand(sublime_plugin.ApplicationCommand):
         for info in libraries:
             versions = self.latest_releases(info["releases"])
             if versions:
-                items.append([info["name"] + versions, info["description"]])
+                items.append([info["name"] + versions, self.description(info)])
 
         def on_done(picked):
             if picked > -1:
@@ -102,21 +107,18 @@ class ListAvailableLibrariesCommand(sublime_plugin.ApplicationCommand):
 
             display_name = info["name"] + versions
 
-            details = [html.escape(info["description"])]
+            details = [html.escape(self.description(info))]
 
-            issues = html.escape(info["issues"])
-            issues_display = re.sub(r"^https?://", "", issues)
-            if issues_display:
-                details.append(
-                    'report bug: <a href="{}">{}</a>'.format(issues, issues_display)
-                )
+            issues_link = text.html_link(info.get("issues"))
+            if issues_link:
+                details.append("report bug: " + issues_link)
 
             try:
                 date = self.latest_release_date(info["releases"])
                 annotation = datetime.strptime(date, "%Y-%m-%d").strftime(
                     "Updated on %a %b %d, %Y"
                 )
-            except (IndexError, KeyError, ValueError):
+            except (AttributeError, IndexError, KeyError, TypeError, ValueError):
                 annotation = ""
 
             items.append(sublime.QuickPanelItem(display_name, details, annotation))
