@@ -121,6 +121,13 @@ class CurlTlsVersionTests(CliTlsVersionTestsMixin, SandboxTestCase):
     downloader_class = downloaders.CurlDownloader
     option = '--tlsv1.2'
 
+    def setUp(self):
+        super().setUp()
+        # Windows' TLS library rejects certificates, whose revocation status is
+        # unknown, and the test CA doesn't publish revocation lists.
+        execute = self.downloader.execute
+        self.downloader.execute = lambda args, **kwargs: execute(args[:1] + ['--ssl-no-revoke'] + args[1:], **kwargs)
+
 
 class WgetTlsVersionTests(CliTlsVersionTestsMixin, SandboxTestCase):
     downloader_class = downloaders.WgetDownloader
