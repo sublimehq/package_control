@@ -1,5 +1,6 @@
 import os
 import re
+import shutil
 import sys
 import tempfile
 
@@ -75,7 +76,19 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
             if cached:
                 return cached
 
-        self.tmp_file = tempfile.NamedTemporaryFile().name
+        # a private directory keeps other users from reading or replacing files
+        tmp_dir = tempfile.mkdtemp()
+        try:
+            self.tmp_file = os.path.join(tmp_dir, 'wget.log')
+            return self._download(tmp_dir, url, error_message, timeout, tries, redirects)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def _download(self, tmp_dir, url, error_message, timeout, tries, redirects):
+        """
+        Downloads a URL using ``self.tmp_file`` to receive wget's log
+        """
+
         command = [
             self.wget,
             '--connect-timeout=' + str(int(timeout)),
@@ -99,9 +112,12 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
         }
         request_headers = self.add_conditional_headers(url, request_headers)
 
+        # credentials are passed via wgetrc, as other users can see the arguments
+        secrets = []
+
         username, password = self.get_username_password(url)
         if username and password:
-            command.extend(['--user=%s' % username, '--password=%s' % password])
+            secrets.extend([('user', username), ('password', password)])
             # wget would send the credentials to any redirect target asking for them
             command.append('--max-redirect=0')
 
@@ -125,9 +141,9 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
         proxy_password = self.settings.get('proxy_password')
 
         if proxy_username:
-            command.append("--proxy-user=%s" % proxy_username)
+            secrets.append(('proxy_user', proxy_username))
         if proxy_password:
-            command.append("--proxy-password=%s" % proxy_password)
+            secrets.append(('proxy_password', proxy_password))
 
         if self.debug:
             console_write(
@@ -148,11 +164,22 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
         if https_proxy:
             os.putenv('https_proxy', https_proxy)
 
+        env = None
+        if secrets:
+            env = os.environ.copy()
+            env['WGETRC'] = os.path.join(tmp_dir, 'wgetrc')
+            self.write_wgetrc(env['WGETRC'], secrets)
+            # values set via `os.putenv()` are not part of `os.environ`
+            if http_proxy:
+                env['http_proxy'] = http_proxy
+            if https_proxy:
+                env['https_proxy'] = https_proxy
+
         error_string = None
         while tries > 0:
             tries -= 1
             try:
-                result = self.execute(command)
+                result = self.execute(command, env=env)
 
                 general, headers = self.parse_output(True)
                 # wget can't be told not to follow such redirects, so discard the result
@@ -214,6 +241,31 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
             break
 
         raise DownloaderException(error_string)
+
+    def write_wgetrc(self, path, options):
+        """
+        Writes a startup file, which extends the user's one
+
+        :param path:
+            The filesystem path of the file to create
+
+        :param options:
+            A list of ``(command, value)`` tuples
+        """
+
+        user_wgetrc = os.environ.get('WGETRC') or os.path.join(os.path.expanduser('~'), '.wgetrc')
+        try:
+            with open(user_wgetrc, 'rb') as fobj:
+                content = fobj.read()
+        except OSError:
+            content = b''
+
+        lines = ''.join(
+            '%s = %s\n' % (name, value.replace('\r', '').replace('\n', ''))
+            for name, value in options
+        )
+        with open(path, 'wb') as fobj:
+            fobj.write(content + b'\n' + self.encode_config(lines))
 
     def supports_ssl(self):
         """
