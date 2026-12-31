@@ -93,7 +93,9 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
             '--speed-limit',
             '1',
             '--speed-time',
-            str(int(timeout)),
+            # curl measures the speed once a second only, so it may abort healthy
+            # transfers, if less than 2 seconds are allowed.
+            str(max(2, int(timeout))),
             '-sSL',
             '--tlsv1',
             # We have to capture the headers to check for rate limit info
