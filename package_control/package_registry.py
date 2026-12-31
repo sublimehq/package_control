@@ -60,6 +60,7 @@ class PackageRegistry:
     """
 
     __slots__ = [
+        "default_channel_names",
         "libraries",
         "lock",
         "packages",
@@ -74,6 +75,7 @@ class PackageRegistry:
         self.lock = threading.Lock()
         self.state = STATE_IDLE
         self.settings = settings
+        self.default_channel_names = set()
         self.libraries = {}
         self.packages = {}
         self.renamed_packages = {}
@@ -184,6 +186,17 @@ class PackageRegistry:
 
         fetch_all(providers)
 
+        # names, which are publicly known
+        default_channel_names = set()
+        for provider in providers:
+            if provider.url == DEFAULT_CHANNEL:
+                for name, pkg in provider.packages.items():
+                    default_channel_names.add(name)
+                    previous_names = pkg.get("previous_names") or []
+                    if not isinstance(previous_names, list):
+                        previous_names = [previous_names]
+                    default_channel_names.update(n for n in previous_names if isinstance(n, str))
+
         # merge in strict order
         broken_libraries = {}
         broken_packages = {}
@@ -281,6 +294,7 @@ class PackageRegistry:
             self._report_failed_sources(failed_sources)
 
         # apply results
+        self.default_channel_names = default_channel_names
         self.unavailable_libraries = unavailable_libraries
         self.unavailable_packages = unavailable_packages
         self.renamed_packages = renamed_packages
@@ -472,6 +486,16 @@ class PackageRegistry:
         """
         self.ensure_fetched()
         return self.packages.get(self.renamed_packages.get(name, name))
+
+    def is_public_package(self, name):
+        """
+        Whether the default channel knows a package of that name
+
+        :return:
+            ``False``, if unknown or the default channel is not available
+        """
+        self.ensure_fetched()
+        return name in self.default_channel_names
 
     def get_package_names(self):
         """
