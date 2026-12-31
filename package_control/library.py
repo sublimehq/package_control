@@ -356,6 +356,18 @@ def convert_dependency(dependency_path, python_version, name, version, descripti
     return did
 
 
+def _is_child_name(rel_path):
+    """
+    Whether a normalized top level path of a RECORD file refers to a direct child
+    of the library directory
+
+    Note: ``top_level_paths()`` returns "..", "" or "C:", if RECORD contains
+    relative paths pointing to parent directories or absolute paths.
+    """
+
+    return rel_path not in (os.curdir, os.pardir) and os.path.basename(rel_path) == rel_path
+
+
 def install(dist_info, new_install_root):
     """
     :param dist_info:
@@ -366,6 +378,11 @@ def install(dist_info, new_install_root):
     """
 
     for rel_path in dist_info.top_level_paths():
+        # Never replace Lib/pythonXY itself or anything outside of it.
+        rel_path = os.path.normpath(rel_path)
+        if not _is_child_name(rel_path):
+            continue
+
         src_path = os.path.join(dist_info.install_root, rel_path)
         dest_path = os.path.join(new_install_root, rel_path)
         dest_parent = os.path.dirname(dest_path)
@@ -428,10 +445,8 @@ def remove(installed_library):
             continue
 
         # Prevent removal of Lib/pythonXY itself and anything outside of it.
-        # Note: `top_level_paths()` returns "..", "" or "C:", if RECORD contains relative
-        #       paths pointing to parent directories or absolute paths.
         rel_path = os.path.normpath(rel_path)
-        if rel_path in (os.curdir, os.pardir) or os.path.basename(rel_path) != rel_path:
+        if not _is_child_name(rel_path):
             continue
 
         abs_path = os.path.join(dist_info.install_root, rel_path)
