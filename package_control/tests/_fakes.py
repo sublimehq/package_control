@@ -21,7 +21,7 @@ from ..package_manager import PackageManager
 from ..settings import pc_settings_filename, preferences_filename
 from ..sys_path import python_versions
 from ..package_tasks import PackageTaskRunner
-from ..providers import channel_provider
+from ..providers import channel_provider, release_resolver
 
 OLD = '2000-01-01 00:00:00'
 FRESH = '2999-01-01 00:00:00'
@@ -298,6 +298,7 @@ class SandboxTestCase(unittest.TestCase):
         self.patch(package_manager, 'http_get', self.http_get)
         for module in (package_registry, channel_provider):
             self.patch(module, 'fetch_all', fetch_one_by_one)
+        self.patch(release_resolver, 'map_concurrently', lambda function, items: list(map(function, items)))
 
         self.events = []
         self.patch(package_disabler.events, 'add', lambda *event: self.events.append(event))

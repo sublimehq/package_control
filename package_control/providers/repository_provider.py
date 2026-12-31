@@ -420,6 +420,10 @@ class RepositoryProvider(BaseProvider):
                 else:
                     release["base"] = base
 
+                # a plain url refers to the default branch, see release_resolver
+                if "tags" not in release and "branch" not in release:
+                    release["branch"] = None
+
             valid_releases.append(release)
 
         pkg["releases"] = valid_releases

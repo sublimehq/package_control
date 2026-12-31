@@ -7,6 +7,7 @@ from .download_manager import update_url
 from .package_version import PackageVersion, version_sort
 from .providers import channel_provider_for, fetch_all, repo_provider_for
 from .providers.provider_exception import ProviderException
+from .providers.release_resolver import is_unresolved, resolve_records
 from .selectors import is_compatible_platform, is_compatible_python, is_compatible_version
 
 DEFAULT_CHANNEL = "https://packagecontrol.io/channel_v3.json"
@@ -168,6 +169,10 @@ class PackageRegistry:
             if provider.failed_sources:
                 failed_sources.update(provider.failed_sources)
 
+        # look up releases of the records, which are going to be used
+        unresolvable_libraries = self._resolve_releases(libraries, True, broken_libraries)
+        unresolvable_packages = self._resolve_releases(packages, False, broken_packages)
+
         # filter and sort supported libraries
         supported_libraries = {}
         unavailable_libraries = set()
@@ -180,7 +185,9 @@ class PackageRegistry:
                     supported_libraries[name] = lib
                     break
             else:
-                unavailable_libraries.add(name)
+                # it is unknown, whether unresolvable ones are compatible
+                if name not in unresolvable_libraries:
+                    unavailable_libraries.add(name)
 
         # filter and sort supported packages
         supported_packages = {}
@@ -193,7 +200,8 @@ class PackageRegistry:
                     supported_packages[name] = pkg
                     break
             else:
-                unavailable_packages.add(name)
+                if name not in unresolvable_packages:
+                    unavailable_packages.add(name)
 
         # determine renamed packages
         renamed_packages = {}
@@ -238,6 +246,48 @@ class PackageRegistry:
         self.renamed_packages = renamed_packages
         self.libraries = supported_libraries
         self.packages = supported_packages
+
+    def _resolve_releases(self, candidates, is_library, broken_records):
+        """
+        Look up releases of the records with the highest priority, which don't provide an "url"
+
+        Records, which can't be resolved, are removed from ``candidates``, so they
+        don't hide those of lower priority, which are resolved in another round.
+
+        :param candidates:
+            A dict of lists of records by name, in ascending order of priority
+
+        :param is_library:
+            Whether ``candidates`` are libraries
+
+        :param broken_records:
+            A dict to add exceptions of unresolvable records to
+
+        :return:
+            A set of names of records, which couldn't be resolved
+        """
+        failed_names = set()
+        while True:
+            pending = {}
+            for name, records in candidates.items():
+                for record in reversed(records):
+                    if any(is_unresolved(release, is_library) for release in record["releases"]):
+                        pending[name] = record
+                        break
+                    if is_library:
+                        if self._compatible_library_releases(record["name"], record["releases"]):
+                            break
+                    elif self._compatible_package_releases(name, record["releases"]):
+                        break
+
+            if not pending:
+                return failed_names
+
+            failed = resolve_records(pending, is_library, self.settings)
+            for name, exc in failed.items():
+                candidates[name].remove(pending[name])
+                broken_records[name] = exc
+                failed_names.add(name)
 
     def get_libraries(self):
         """
