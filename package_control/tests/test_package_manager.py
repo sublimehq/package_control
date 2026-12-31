@@ -103,6 +103,20 @@ class InstallPackedPackageTests(InstallTestCase):
         self.assertIn('install_time', metadata)
         self.assertNotIn('upgrade_time', metadata)
 
+    def test_metadata_of_archive_is_ignored(self):
+        for prefix in ('', 'repo/'):
+            self.assertIs(True, self.install({
+                prefix + 'plugin.py': '',
+                prefix + 'package-metadata.json': '{"name": "b", "version": "0.1.0"}',
+                prefix + 'sub/package-metadata.json': 'data',
+            }))
+            with zipfile.ZipFile(self.archive_path('a')) as fobj:
+                self.assertEqual(1, fobj.namelist().count('package-metadata.json'))
+            files = self.read_packed('a')
+            metadata = self.metadata(files)
+            self.assertEqual(('a', '2.0.0'), (metadata['name'], metadata['version']), prefix)
+            self.assertEqual(b'data', files['sub/package-metadata.json'])
+
     def test_checksum(self):
         content = archive({'plugin.py': ''})
         checksum = hashlib.sha256(content).hexdigest()
