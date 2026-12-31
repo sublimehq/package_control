@@ -148,4 +148,5 @@ class ChannelProvider(RepositoryProvider):
                     self.libraries[lib["name"]] = lib
                 for pkg in filter(None, map(migrate_pkg, pkgs.get(repo_url, []))):
                     pkg["source"] = updated_repo_url
+                    pkg["homepage"] = pkg["homepage"] or pkg["details"] or updated_repo_url
                     self.packages[pkg["name"]] = pkg
