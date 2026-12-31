@@ -1,7 +1,7 @@
 import time
 from unittest import mock
 
-from .. import package_tasks
+from .. import automatic_upgrader, package_tasks
 from ..library import Library, list_all
 from ..operation_lock import OperationLock
 from ..package_tasks import PackageTaskRunner
@@ -219,6 +219,29 @@ class RunTasksTests(SandboxTestCase):
             self.assertEqual(['a'], self.pc_settings['in_process_packages'], function)
             self.preferences.clear()
             self.pc_settings.clear()
+
+    def test_deferred_automatic_upgrade_asks_for_restart(self):
+        show_message = mock.Mock()
+        patcher = mock.patch.object(automatic_upgrader, 'show_message', show_message, create=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for name in ('a', 'B', 'c'):
+            self.add_packed(name, {}, version='1.0.0')
+        runner = self.runner(*[self.available(name, {}) for name in ('a', 'B', 'c')])
+        install_package = runner.manager.install_package
+        runner.manager.install_package = lambda name, *args: None if name != 'c' else install_package(name, *args)
+        strategy = automatic_upgrader.InstallUpdates(mock.Mock())
+        self.assertTrue(strategy.run(runner, self.progress))
+        show_message.assert_called_once_with(
+            'Sublime Text needs to be restarted to complete pending package operations on "%s".',
+            'a", "B'
+        )
+
+        # nothing left to do
+        show_message.reset_mock()
+        runner = self.runner(self.available('c', {}))
+        self.assertTrue(strategy.run(runner, self.progress))
+        show_message.assert_not_called()
 
     def test_package_control_is_upgraded_on_its_own(self):
         # the plugin is unloaded and therefore can't continue with other packages

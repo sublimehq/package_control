@@ -128,6 +128,8 @@ class PackageTaskRunner(PackageDisabler):
 
         self.manager = manager or PackageManager()
         self.notification = notification
+        # packages, whose upgrade is completed at next start
+        self.deferred_packages = set()
 
     @exclusive
     def install_packages(self, packages, unattended=False, progress=None):
@@ -532,6 +534,7 @@ class PackageTaskRunner(PackageDisabler):
                 # do not re-enable package if operation is deferred to next start
                 elif result is None:
                     num_deferred += 1
+                    self.deferred_packages.add(task.available_name)
                     if package != task.available_name:
                         disable_packages[self.REMOVE].discard(package)
                         disable_packages[self.INSTALL].discard(task.available_name)
