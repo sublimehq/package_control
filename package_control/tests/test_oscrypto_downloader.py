@@ -114,9 +114,10 @@ class OscryptoProxyTests(SandboxTestCase):
     def test_tls_through_proxy(self):
         proxy = ConnectProxy()
         self.assertEqual(b'content', self.download('http', proxy))
-        self.assertEqual(['CONNECT localhost:{} HTTP/1.1'.format(self.server.server_port)], proxy.requests)
-        # a TLS handshake record
-        self.assertEqual(b'\x16', proxy.tunneled[0][:1])
+        # there may be more than one tunnel, as dropped connections are retried
+        self.assertEqual({'CONNECT localhost:{} HTTP/1.1'.format(self.server.server_port)}, set(proxy.requests))
+        # all of them start with a TLS handshake record
+        self.assertEqual({b'\x16'}, {data[:1] for data in proxy.tunneled if data})
         self.assertEqual('/a', self.server.requests[0][0])
 
     def test_unencrypted_responses_are_rejected(self):
