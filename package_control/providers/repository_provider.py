@@ -233,12 +233,12 @@ class RepositoryProvider(BaseProvider):
 
         for lib in self._migrate_records(libs, migrate_lib, self.broken_libraries):
             lib["source"] = self.url
-            self.libraries[lib["name"]] = lib
+            self.add_library(lib)
 
         for pkg in self._migrate_records(pkgs, migrate_pkg, self.broken_packages):
             pkg["source"] = self.url
             pkg["homepage"] = pkg["homepage"] or resolve_url(self.url, pkg["details"]) or self.url
-            self.packages[pkg["name"]] = pkg
+            self.add_package(pkg)
 
     def _migrate_records(self, records, migrate, broken_records):
         """

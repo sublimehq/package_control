@@ -155,16 +155,16 @@ class PackageRegistry:
         libraries = {}
         packages = {}
         for provider in providers:
-            for name, lib in provider.libraries.items():
+            for lib in provider.library_records():
                 # Convert legacy dependency names to official pypi package names.
                 # This is required for forward compatibility with upcomming changes
                 # in scheme 4.0.0. Do it here to apply only on client side.
-                name = lib["name"] = library.translate_name(name)
+                name = lib["name"] = library.translate_name(lib["name"])
                 dist_name = library.escape_name(name).lower()
-                libraries[dist_name] = lib
+                libraries.setdefault(dist_name, []).append(lib)
 
-            if provider.packages:
-                packages.update(provider.packages)
+            for pkg in provider.package_records():
+                packages.setdefault(pkg["name"], []).append(pkg)
             if provider.broken_libraries:
                 broken_libraries.update(provider.broken_libraries)
             if provider.broken_packages:
@@ -175,20 +175,27 @@ class PackageRegistry:
         # filter and sort supported libraries
         supported_libraries = {}
         unavailable_libraries = set()
-        for name, lib in sorted(libraries.items()):
-            lib["releases"] = self._compatible_library_releases(lib["releases"])
-            if lib["releases"]:
-                supported_libraries[name] = lib
+        for name, records in sorted(libraries.items()):
+            # the source with the highest priority providing compatible releases wins
+            for lib in reversed(records):
+                releases = self._compatible_library_releases(lib["releases"])
+                if releases:
+                    lib["releases"] = releases
+                    supported_libraries[name] = lib
+                    break
             else:
                 unavailable_libraries.add(name)
 
         # filter and sort supported packages
         supported_packages = {}
         unavailable_packages = set()
-        for name, pkg in sorted(packages.items()):
-            pkg["releases"] = self._compatible_package_releases(name, pkg["releases"])
-            if pkg["releases"]:
-                supported_packages[name] = pkg
+        for name, records in sorted(packages.items()):
+            for pkg in reversed(records):
+                releases = self._compatible_package_releases(name, pkg["releases"])
+                if releases:
+                    pkg["releases"] = releases
+                    supported_packages[name] = pkg
+                    break
             else:
                 unavailable_packages.add(name)
 
