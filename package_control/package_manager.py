@@ -52,6 +52,20 @@ from .upgraders.hg_upgrader import HgUpgrader
 
 ZIP_UNIX_SYSTEM = 3
 
+# Expected types of values of package-metadata.json and replacements of invalid ones,
+# whereby ``None`` means to drop the value.
+METADATA_TYPES = (
+    ('dependencies', list, None),
+    ('description', str, None),
+    ('install_time', (int, float), None),
+    ('libraries', list, None),
+    ('platforms', (list, str), ['*']),
+    ('sublime_text', str, '*'),
+    ('upgrade_time', (int, float), None),
+    ('url', str, None),
+    ('version', str, None),
+)
+
 
 def _library_version(version):
     """
@@ -232,6 +246,13 @@ class PackageManager:
             try:
                 metadata = json.loads(metadata_json)
                 if isinstance(metadata, dict):
+                    # badly typed values must not break operations on all packages
+                    for key, types, replacement in METADATA_TYPES:
+                        if key in metadata and not isinstance(metadata[key], types):
+                            if replacement is None:
+                                del metadata[key]
+                            else:
+                                metadata[key] = replacement
                     return metadata
             except (ValueError):
                 pass
@@ -264,8 +285,11 @@ class PackageManager:
         lib_info_json = read_package_file(package_name, 'dependencies.json')
         if lib_info_json:
             try:
-                names = self.select_libraries(json.loads(lib_info_json))
-            except (ValueError):
+                selected = self.select_libraries(json.loads(lib_info_json))
+                if not isinstance(selected, list):
+                    raise ValueError('not a list of libraries')
+                names = selected
+            except (AttributeError, TypeError, ValueError):
                 console_write(
                     '''
                     Failed to parse the dependencies.json for "%s"
@@ -281,6 +305,7 @@ class PackageManager:
         if not names:
             return set()
 
+        names = [name for name in names if isinstance(name, str)]
         return set(library.names_to_libraries(names, python_version))
 
     def get_python_version(self, package_name):
