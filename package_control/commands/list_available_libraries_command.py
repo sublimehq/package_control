@@ -52,7 +52,7 @@ class ListAvailableLibrariesCommand(sublime_plugin.ApplicationCommand):
     @staticmethod
     def description(info):
         description = info.get("description")
-        return description if isinstance(description, str) else ""
+        return description if isinstance(description, str) and description else "No description provided"
 
     @staticmethod
     def latest_releases(releases):

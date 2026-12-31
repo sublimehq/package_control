@@ -139,7 +139,7 @@ class QuickPanelLinkTests(SandboxTestCase):
             details = self.available(homepage=value, description=value, last_modified=value)
             self.assertIn('No description provided', details[0])
             self.assertNotIn('<a ', details[1])
-            self.assertEqual([''], self.library(issues=value, description=value))
+            self.assertEqual(['No description provided'], self.library(issues=value, description=value))
 
 
 class EnableDisablePackagesTests(SandboxTestCase):

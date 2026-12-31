@@ -59,7 +59,8 @@ allowed_url_release_keys = {
 
 
 def normalize(dic, template):
-    return {key: dic.get(key, value) for key, value in template.items()}
+    # treat explicit `null` values like missing ones
+    return {key: value if dic.get(key) is None else dic[key] for key, value in template.items()}
 
 
 def keep_only(dic, allowed_keys):
@@ -220,6 +221,7 @@ class RepositoryProvider(BaseProvider):
 
         for pkg in filter(None, map(migrate_pkg, pkgs)):
             pkg["source"] = self.url
+            pkg["homepage"] = pkg["homepage"] or resolve_url(self.url, pkg["details"]) or self.url
             self.packages[pkg["name"]] = pkg
 
     def _migrate_library_from_v3(self, lib):
