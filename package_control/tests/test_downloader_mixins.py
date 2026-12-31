@@ -198,6 +198,26 @@ class BasicAuthDownloaderTests(unittest.TestCase):
         for url in ('https://example.org', 'https://sub.example.com', 'https://example.com.evil.org'):
             self.assertEqual({}, self.header(url, credentials))
 
+    def test_credentials_are_not_sent_unencrypted(self):
+        url = 'http://example.com/channel.json'
+        self.assertEqual({}, self.header(url, {'example.com': ['user', 'password']}))
+        self.assertEqual(
+            {'Authorization': 'Basic dXNlcjpwYXNzd29yZA=='},
+            self.header(url, {'http://example.com': ['user', 'password']})
+        )
+        self.assertEqual({}, self.header(URL, {'http://example.com': ['user', 'password']}))
+
+    def test_resolve_redirect(self):
+        downloader = BasicAuthDownloader()
+        self.assertEqual('https://example.com/b', downloader.resolve_redirect(URL, '/b', 1))
+        for url, location, redirects in (
+            (URL, 'http://example.com/channel.json', 1),
+            (URL, 'file:///etc/passwd', 1),
+            (URL, '/b', 0),
+        ):
+            with self.assertRaises(DownloaderException):
+                downloader.resolve_redirect(url, location, redirects)
+
     def test_malformed_settings(self):
         for credentials in (None, 'user:password', {'example.com': 'user'}, {'example.com': ['user', '']}):
             self.assertEqual({}, self.header(URL, credentials))

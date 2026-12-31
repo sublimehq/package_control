@@ -173,8 +173,9 @@
 	// bypassing anonymous user download limits on services.
 	//
 	// Each entry should be a key of the domain name, with a 2-element list
-	// as the value, first the username and then the password. Examples of
-	// common hosting platforms below:
+	// as the value, first the username and then the password. The credentials
+	// are sent via https only. Use "http://domain" as key to send them over
+	// unencrypted connections, too. Examples of common hosting platforms below:
 	//
 	// {
 	//     "api.github.com": ["username", "personal access token"],
