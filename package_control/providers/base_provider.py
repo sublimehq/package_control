@@ -38,6 +38,8 @@ class BaseProvider:
         "lock",
         "packages",
         "settings",
+        "shadowed_libraries",
+        "shadowed_packages",
         "state",
         "url",
     ]
@@ -50,6 +52,8 @@ class BaseProvider:
         self.failed_sources = {}
         self.libraries = {}
         self.packages = {}
+        self.shadowed_libraries = {}
+        self.shadowed_packages = {}
         self.url = url
         self.settings = settings
 
@@ -66,10 +70,52 @@ class BaseProvider:
             self.broken_packages.update(other.broken_packages)
         if other.failed_sources:
             self.failed_sources.update(other.failed_sources)
-        if other.libraries:
-            self.libraries.update(other.libraries)
-        if other.packages:
-            self.packages.update(other.packages)
+        for lib in other.library_records():
+            self.add_library(lib)
+        for pkg in other.package_records():
+            self.add_package(pkg)
+
+    def add_library(self, lib):
+        """
+        Add a library record, which takes priority over those of the same name
+
+        Replaced records are kept, as they may be the only compatible ones.
+        """
+        name = lib["name"]
+        if name in self.libraries:
+            self.shadowed_libraries.setdefault(name, []).append(self.libraries[name])
+        self.libraries[name] = lib
+
+    def add_package(self, pkg):
+        """
+        Add a package record, which takes priority over those of the same name
+
+        Replaced records are kept, as they may be the only compatible ones.
+        """
+        name = pkg["name"]
+        if name in self.packages:
+            self.shadowed_packages.setdefault(name, []).append(self.packages[name])
+        self.packages[name] = pkg
+
+    def library_records(self):
+        """
+        :return:
+            A generator of all library records, those of the same name in
+            ascending order of priority
+        """
+        for name, lib in self.libraries.items():
+            yield from self.shadowed_libraries.get(name, ())
+            yield lib
+
+    def package_records(self):
+        """
+        :return:
+            A generator of all package records, those of the same name in
+            ascending order of priority
+        """
+        for name, pkg in self.packages.items():
+            yield from self.shadowed_packages.get(name, ())
+            yield pkg
 
     @classmethod
     def match_url(cls, url):

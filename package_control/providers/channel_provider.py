@@ -158,9 +158,9 @@ class ChannelProvider(RepositoryProvider):
                 records = libs.get(repo_url, [])
                 for lib in self._migrate_records(records, migrate_lib, self.broken_libraries):
                     lib["source"] = updated_repo_url
-                    self.libraries[lib["name"]] = lib
+                    self.add_library(lib)
                 records = pkgs.get(repo_url, [])
                 for pkg in self._migrate_records(records, migrate_pkg, self.broken_packages):
                     pkg["source"] = updated_repo_url
                     pkg["homepage"] = pkg["homepage"] or pkg["details"] or updated_repo_url
-                    self.packages[pkg["name"]] = pkg
+                    self.add_package(pkg)
