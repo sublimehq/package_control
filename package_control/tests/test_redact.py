@@ -73,7 +73,11 @@ class DebugOutputTestsMixin:
         encoded = base64.b64encode(b'user:AUTH-SECRET').decode('ascii')
         for secret in ('AUTH-SECRET', 'PROXY-SECRET', 'URL-SECRET', encoded):
             self.assertNotIn(secret, output)
-        self.assertIn('Authorization: Basic [redacted]', output)
+        if self.logs_requests(output):
+            self.assertIn('Authorization: Basic [redacted]', output)
+
+    def logs_requests(self, output):
+        return True
 
     def test_credentials_are_redacted(self):
         self.assert_redacted(self.debug_output())
@@ -94,3 +98,7 @@ class CurlDebugOutputTests(DebugOutputTestsMixin, unittest.TestCase):
 
 class WgetDebugOutputTests(DebugOutputTestsMixin, unittest.TestCase):
     downloader_class = downloaders.WgetDownloader
+
+    def logs_requests(self, output):
+        # wget needs debug support to log requests, which e.g. Homebrew disables
+        return 'Wget HTTP Debug Write' in output
