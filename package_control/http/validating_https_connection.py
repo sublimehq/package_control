@@ -44,10 +44,14 @@ class ValidatingHTTPSConnection(DebuggableHTTPConnection):
             ssl.PROTOCOL_TLS_CLIENT if hasattr(ssl, 'PROTOCOL_TLS_CLIENT') else ssl.PROTOCOL_SSLv23)
 
         if hasattr(context, 'minimum_version'):
-            context.minimum_version = ssl.TLSVersion.TLSv1
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
         else:
             context.options = ssl.OP_ALL | ssl.OP_NO_SSLv2 | ssl.OP_NO_SSLv3 \
                 | ssl.OP_NO_COMPRESSION | ssl.OP_CIPHER_SERVER_PREFERENCE
+            # older versions don't support TLS 1.2
+            if ssl.OPENSSL_VERSION_INFO >= (1, 0, 1):
+                # python 3.3 lacks `ssl.OP_NO_TLSv1_1`, which is 0x10000000
+                context.options |= ssl.OP_NO_TLSv1 | 0x10000000
 
         context.verify_mode = ssl.CERT_REQUIRED
         if hasattr(context, 'check_hostname'):

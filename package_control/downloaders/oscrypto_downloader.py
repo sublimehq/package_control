@@ -354,7 +354,8 @@ class OscryptoDownloader(DecodingDownloader, LimitingDownloader, CachingDownload
                     ''',
                     (user_ca_bundle_path, str(e))
                 )
-        session = tls.TLSSession(extra_trust_roots=extra_trust_roots)
+        # TLS 1.3 is negotiated, too, if supported
+        session = tls.TLSSession(protocol={'TLSv1.2'}, extra_trust_roots=extra_trust_roots)
 
         if self.proxy_info and self.proxy_info[0]:
             proxy_url_info = urlparse(self.proxy_info[0])
