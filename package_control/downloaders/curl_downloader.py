@@ -88,7 +88,11 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
             self.curl,
             '--connect-timeout',
             str(int(timeout)),
-            '--max-time',
+            # Abort stalled transfers, but don't limit the duration of the whole
+            # download, as large packages may take a while on slow connections.
+            '--speed-limit',
+            '1',
+            '--speed-time',
             str(int(timeout)),
             '-sSL',
             '--tlsv1',
