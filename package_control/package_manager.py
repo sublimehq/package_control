@@ -1433,39 +1433,48 @@ class PackageManager:
 
             # write archive to disk as new zipfile, to ensure modified metadata is updated
             new_package_file = package_file + '-tmp'
-            with zipfile.ZipFile(new_package_file, 'w', zipfile.ZIP_DEFLATED) as pkg:
-                if python_version != '3.3' and not have_python_version_file:
-                    pkg.writestr('.python-version', python_version)
-                pkg.writestr('package-metadata.json', json.dumps(metadata))
-                for zipinfo in package_zip.infolist():
-                    path = zipinfo.filename
-                    if path and not path.endswith("/") and path not in ignored_files:
-                        pkg.writestr(
-                            zipinfo.filename[len(common_folder):],
-                            package_zip.read(zipinfo),
-                            zipfile.ZIP_STORED if zipinfo.file_size < 512 else None
-                        )
-
-            # replace possibly existing <name>.sublime-package with <name>.sublime-package-tmp
-            old_package_file = package_file + '-old'
             try:
-                os.remove(old_package_file)
-            except FileNotFoundError:
-                pass
+                with zipfile.ZipFile(new_package_file, 'w', zipfile.ZIP_DEFLATED) as pkg:
+                    if python_version != '3.3' and not have_python_version_file:
+                        pkg.writestr('.python-version', python_version)
+                    pkg.writestr('package-metadata.json', json.dumps(metadata))
+                    for zipinfo in package_zip.infolist():
+                        path = zipinfo.filename
+                        if path and not path.endswith("/") and path not in ignored_files:
+                            pkg.writestr(
+                                zipinfo.filename[len(common_folder):],
+                                package_zip.read(zipinfo),
+                                zipfile.ZIP_STORED if zipinfo.file_size < 512 else None
+                            )
 
-            try:
-                os.rename(package_file, old_package_file)
-            except FileNotFoundError:
-                # 1. new package installed
-                # 2. loosen package replaced by sublime-package file
-                pass
+                # replace possibly existing <name>.sublime-package with <name>.sublime-package-tmp
+                replaced = self._replace_package_file(new_package_file, package_file)
 
-            os.rename(new_package_file, package_file)
+            finally:
+                # never leave an incomplete or obsolete archive behind
+                self._discard_file(new_package_file)
 
-            try:
-                os.remove(old_package_file)
-            except OSError:
-                pass
+            if replaced is False:
+                return False
+
+            if replaced is None:
+                # Must be listed, to not be removed as orphaned package at next start.
+                self.update_installed_packages(
+                    add=package_name,
+                    remove=old_package_name if package_name != old_package_name else None,
+                    persist=False
+                )
+                console_write(
+                    '''
+                    Failed to %s %s -
+                    deferring until next start
+                    ''',
+                    ('upgrade' if is_upgrade else 'install', package_name)
+                )
+                return None
+
+        # a previously deferred upgrade is obsolete now
+        self._discard_file(package_file + '-new')
 
         # Record the install in the settings file so that you can move
         # settings across computers and have the same packages installed
@@ -1505,6 +1514,76 @@ class PackageManager:
             )
 
         return vcs_result
+
+    def _replace_package_file(self, new_file, package_file):
+        """
+        Replace a *.sublime-package file
+
+        If it is locked, the new one is kept as *.sublime-package-new, which
+        ``PackageCleanup`` moves into place at next start.
+
+        :param new_file:
+            The path of the new archive
+
+        :param package_file:
+            The path of the archive to replace, which doesn't need to exist
+
+        :return:
+            ``True``, if the file was replaced.
+            ``None``, if it is going to be replaced at next start.
+            ``False``, if neither was possible.
+        """
+
+        old_file = package_file + '-old'
+        self._discard_file(old_file)
+
+        try:
+            try:
+                os.rename(package_file, old_file)
+            except FileNotFoundError:
+                # 1. new package installed
+                # 2. loosen package replaced by sublime-package file
+                pass
+
+            os.rename(new_file, package_file)
+
+        except OSError as e:
+            console_write('Unable to replace "%s": %s', (package_file, e))
+            try:
+                # restore the installed version
+                if os.path.exists(old_file) and not os.path.exists(package_file):
+                    os.rename(old_file, package_file)
+                os.replace(new_file, package_file + '-new')
+            except OSError as e:
+                console_write('Unable to defer replacing "%s": %s', (package_file, e))
+                return False
+            return None
+
+        self._discard_file(old_file)
+        return True
+
+    def _discard_file(self, path):
+        """
+        Delete an obsolete file, if it exists
+
+        Locked files are moved to trash, which is cleared at next start.
+
+        :param path:
+            The absolute path of the file
+        """
+
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            try:
+                trash_dir = sys_path.trash_path()
+                os.makedirs(trash_dir, exist_ok=True)
+                name = hashlib.sha1((str(datetime.datetime.now()) + path).encode('utf-8')).hexdigest()
+                os.rename(path, os.path.join(trash_dir, name))
+            except OSError as e:
+                console_write('Unable to remove "%s": %s', (path, e))
 
     def _defer_upgrade(self, old_package_name, package_name, old_metadata):
         """
@@ -1694,6 +1773,9 @@ class PackageManager:
 
         package_file = get_installed_package_path(package_name)
         package_dir = get_package_dir(package_name)
+
+        # drop a deferred upgrade, which would restore the package at next start
+        self._discard_file(package_file + '-new')
 
         can_delete_file = os.path.exists(package_file)
         can_delete_dir = os.path.exists(package_dir)

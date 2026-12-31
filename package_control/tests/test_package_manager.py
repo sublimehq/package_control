@@ -68,6 +68,21 @@ class InstallTestCase(SandboxTestCase):
             lambda directory, **kwargs: directory != path and delete_directory(directory, **kwargs)
         )
 
+    def lock_file(self, path):
+        """
+        Simulate a file, which can neither be renamed nor removed, e.g. as it is open
+
+        :return:
+            A set of locked paths, to be cleared for unlocking
+        """
+
+        locked = {path}
+        rename = os.rename
+        remove = os.remove
+        self.patch(os, 'rename', lambda src, dst: fail() if src in locked else rename(src, dst))
+        self.patch(os, 'remove', lambda path: fail() if path in locked else remove(path))
+        return locked
+
 
 class InstallPackedPackageTests(InstallTestCase):
     def test_install(self):
@@ -171,6 +186,50 @@ class InstallPackedPackageTests(InstallTestCase):
         self.assertEqual(b'new', self.read_packed('a')['plugin.py'])
         self.assertIn('package-control.cleanup', self.read_unpacked('a'))
 
+    def test_locked_archive_is_replaced_at_next_start(self):
+        self.add_packed('a', {'plugin.py': 'old'}, version='1.0.0')
+        files = self.read_packed('a')
+        self.lock_file(self.archive_path('a'))
+        self.assertIsNone(self.install({'plugin.py': 'new'}))
+        self.assertEqual(files, self.read_packed('a'))
+        self.assertEqual(['a'], self.pc_settings['installed_packages'])
+        self.assertEqual(
+            ['a.sublime-package', 'a.sublime-package-new'],
+            sorted(os.listdir(self.installed_packages_dir))
+        )
+        with zipfile.ZipFile(self.archive_path('a') + '-new') as fobj:
+            self.assertEqual(b'new', fobj.read('plugin.py'))
+
+    def test_deferred_upgrade_is_replaced(self):
+        self.add_packed('a', {}, version='1.0.0')
+        locked = self.lock_file(self.archive_path('a'))
+        self.assertIsNone(self.install({'plugin.py': 'first'}))
+        self.assertIsNone(self.install({'plugin.py': 'second'}))
+        with zipfile.ZipFile(self.archive_path('a') + '-new') as fobj:
+            self.assertEqual(b'second', fobj.read('plugin.py'))
+        # it must not replace a newer version at next start
+        locked.clear()
+        self.assertIs(True, self.install({'plugin.py': 'third'}))
+        self.assertEqual(['a.sublime-package'], os.listdir(self.installed_packages_dir))
+
+    def test_installed_version_is_restored_if_new_one_can_not_be_moved(self):
+        self.add_packed('a', {}, version='1.0.0')
+        files = self.read_packed('a')
+        self.lock_file(self.archive_path('a') + '-tmp')
+        self.assertIsNone(self.install({'plugin.py': 'new'}))
+        self.assertEqual(files, self.read_packed('a'))
+        self.assertIn('a.sublime-package-new', os.listdir(self.installed_packages_dir))
+        self.assertNotIn('a.sublime-package-old', os.listdir(self.installed_packages_dir))
+
+    def test_replaced_archive_which_can_not_be_removed_is_moved_to_trash(self):
+        self.add_packed('a', {}, version='1.0.0')
+        remove = os.remove
+        old_file = self.archive_path('a') + '-old'
+        self.patch(os, 'remove', lambda path: fail() if path == old_file else remove(path))
+        self.assertIs(True, self.install({'plugin.py': 'new'}))
+        self.assertEqual(['a.sublime-package'], os.listdir(self.installed_packages_dir))
+        self.assertEqual(1, len(os.listdir(self.trash_dir)))
+
     def test_failure_while_writing_archive_keeps_installed_version(self):
         self.add_packed('a', {'plugin.py': 'old'}, version='1.0.0')
         files = self.read_packed('a')
@@ -186,6 +245,7 @@ class InstallPackedPackageTests(InstallTestCase):
         with self.assertRaises(OSError):
             self.install(content)
         self.assertEqual(files, self.read_packed('a'))
+        self.assertEqual(['a.sublime-package'], os.listdir(self.installed_packages_dir))
 
 
 class InstallUnpackedPackageTests(InstallTestCase):
@@ -447,6 +507,12 @@ class RemovePackageTests(InstallTestCase):
         self.assertIs(True, self.manager().remove_package('a'))
         self.assertEqual({}, read_files(self.data_dir))
         self.assertEqual(['b'], self.pc_settings['installed_packages'])
+
+    def test_deferred_upgrade_is_dropped(self):
+        self.add_packed('a', {})
+        shutil.copy(self.archive_path('a'), self.archive_path('a') + '-new')
+        self.assertIs(True, self.manager().delete_package('a'))
+        self.assertEqual([], os.listdir(self.installed_packages_dir))
 
     def test_unpacked_package_is_backed_up(self):
         self.add_packed('a', {}, version='1.0.0')
