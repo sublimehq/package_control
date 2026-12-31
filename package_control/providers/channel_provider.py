@@ -146,14 +146,20 @@ class ChannelProvider(RepositoryProvider):
         for repo_provider in repo_providers.values():
             repo_provider.fetch()
 
-        # merge in strict order
+        # Merge in strict order. Cached records take priority over those of
+        # repositories, which are listed by this channel, so add them last.
         for repo_url in reversed(repo_urls):
             if not isinstance(repo_url, str):
                 continue
 
             if repo_url in repo_providers:
                 self.update(repo_providers[repo_url])
-            else:
+
+        for repo_url in reversed(repo_urls):
+            if not isinstance(repo_url, str):
+                continue
+
+            if repo_url not in repo_providers:
                 updated_repo_url = update_url(repo_url, debug)
                 records = libs.get(repo_url, [])
                 for lib in self._migrate_records(records, migrate_lib, self.broken_libraries):
