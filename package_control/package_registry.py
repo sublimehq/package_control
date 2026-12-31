@@ -265,7 +265,10 @@ class PackageRegistry:
                 previous_names = [previous_names]
 
             for previous_name in previous_names:
-                renamed_packages[previous_name] = package["name"]
+                # Ignore names of packages, which are still published by any source,
+                # as otherwise any other package could take over their installations.
+                if previous_name not in packages and previous_name not in broken_packages:
+                    renamed_packages[previous_name] = package["name"]
 
         # print stats to console
         if debug:
