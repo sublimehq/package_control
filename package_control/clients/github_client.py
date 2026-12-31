@@ -341,7 +341,11 @@ class GitHubClient(JSONApiClient):
                     return
 
         user_repo = tags_match.group(1)
-        is_client = self.settings.get('min_api_calls', False)
+        # The date of each tag requires another request, which is only made, if it is evaluated.
+        skip_dates = (
+            self.settings.get('min_api_calls', False)
+            and not self.settings.get('auto_upgrade_min_age')
+        )
         max_releases = self.settings.get('max_releases', 0)
         num_releases = 0
 
@@ -349,7 +353,7 @@ class GitHubClient(JSONApiClient):
         for release in sorted(_get_releases(user_repo, tag_prefix), reverse=True):
             version, tag, tag_url = release
 
-            if is_client:
+            if skip_dates:
                 timestamp = '1970-01-01 00:00:00'
             else:
                 tag_info = self.fetch_json(tag_url)
