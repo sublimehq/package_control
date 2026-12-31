@@ -1,4 +1,5 @@
 import os
+import re
 import zipfile
 
 from . import sys_path
@@ -28,6 +29,33 @@ def create_empty_file(filename):
         console_write('Unable to create %s: %s', (filename, e))
         return False
     return True
+
+
+def is_valid_package_name(name):
+    """
+    Whether a package of an untrusted source may be installed with the name
+
+    Names must not refer to other folders than the package's own one, neither
+    on case insensitive filesystems nor on Windows.
+
+    :param name:
+        The unicode name of the package
+
+    :return:
+        A bool
+    """
+
+    # Note: Windows removes trailing dots and spaces from file names
+    if not name or name != name.rstrip('. ') or any(c in name for c in '/\\:*?"<>|\0'):
+        return False
+
+    # the user's settings and variants of Package Control's own folder
+    lower_name = name.lower()
+    if lower_name == 'user' or lower_name == 'package control' and name != 'Package Control':
+        return False
+
+    # reserved device names of Windows
+    return not re.match(r'(con|prn|aux|nul|com[0-9]|lpt[0-9]) *(\.|$)', lower_name)
 
 
 def list_sublime_package_dirs(path, include_hidden=False):

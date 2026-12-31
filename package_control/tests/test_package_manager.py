@@ -513,6 +513,28 @@ class RejectPackageTests(InstallTestCase):
             for marker in ('plugin.py', '.no-sublime-package'):
                 self.assert_rejected({marker: '', name: ''})
 
+    def test_reserved_names(self):
+        self.add_unpacked('User', {'Preferences.sublime-settings': '{}'})
+        self.add_packed('Package Control', {}, version='1.0.0')
+        for name in (
+            '', '.', '..', 'a.', 'a ', 'User', 'user', 'USER', 'User.', 'package control', 'PACKAGE CONTROL',
+            'CON', 'con', 'Aux.py', 'nul .txt', 'COM1', 'lpt9',
+        ):
+            self.assert_rejected({'.no-sublime-package': '', 'Preferences.sublime-settings': ''}, name=name)
+        self.assertEqual([], self.requests)
+
+    def test_similar_names_are_not_reserved(self):
+        for name in ('Package Control', 'Default', 'Users', 'Console', 'com.example', 'nul-x', '.NET', 'a.b'):
+            self.assertIs(True, self.install({'plugin.py': ''}, name=name), name)
+
+    def test_reserved_name_of_renamed_package(self):
+        self.add_packed('old', {}, version='1.0.0')
+        manager = self.manager([package('User', release('2.0.0', OLD))])
+        manager.registry.packages['old'] = manager.registry.packages['User']
+        files = read_files(self.data_dir)
+        self.assertIs(False, manager.install_package('old'))
+        self.assertEqual(files, read_files(self.data_dir))
+
     def test_unknown_package(self):
         manager = self.manager()
         self.assertIs(False, manager.install_package('a'))
@@ -579,6 +601,24 @@ class RenamePackageTests(InstallTestCase):
         self.assertEqual({'override.txt': b'text'}, self.read_unpacked('new'))
         self.assertFalse(os.path.exists(self.package_path('old')))
         self.assertEqual(['b', 'new'], self.pc_settings['installed_packages'])
+
+    def test_upgrade_is_aborted_if_package_can_not_be_renamed(self):
+        self.pc_settings['installed_packages'] = ['old']
+        self.add_packed('old', {}, version='1.0.0')
+        self.add_unpacked('User', {'a.txt': ''})
+        self.downloads[URL] = archive({'plugin.py': ''})
+        manager = self.manager([package('new', release('2.0.0', OLD))])
+        manager.registry.packages['old'] = manager.registry.packages['User'] = manager.registry.packages['new']
+        files = read_files(self.data_dir)
+
+        # the user package is protected
+        self.assertIs(False, manager.install_package('User'))
+        # e.g. a locked file
+        self.patch(os, 'rename', fail)
+        self.assertIs(False, manager.install_package('old'))
+
+        self.assertEqual(files, read_files(self.data_dir))
+        self.assertEqual(['old'], self.pc_settings['installed_packages'])
 
     def test_change_case(self):
         self.add_packed('name', {})
