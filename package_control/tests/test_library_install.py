@@ -282,6 +282,10 @@ class InstallLibraryTests(LibraryTestCase):
         self.assertFalse(self.install({}, python_versions=['2.7']))
         self.assertEqual([], self.requests)
 
+    def test_files_which_are_folders(self):
+        self.assertFalse(self.install(wheel('foo', '1.0.0', {'foo': '', 'foo/__init__.py': ''})))
+        self.assertEqual([], os.listdir(self.lib_dir))
+
     def test_install_libraries(self):
         calls = []
         manager = self.manager()

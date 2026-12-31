@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import unittest
+import warnings
 import zipfile
 
 from .. import package_manager
@@ -373,6 +374,33 @@ class RejectPackageTests(InstallTestCase):
         self.assertIs(False, self.install(*args, **kwargs))
         self.assertEqual(files, read_files(self.data_dir))
         self.assertEqual({}, self.pc_settings)
+
+    def test_corrupt_duplicates_within_archive(self):
+        for marker in ('other.py', '.no-sublime-package'):
+            data = io.BytesIO()
+            with zipfile.ZipFile(data, 'w') as fobj:
+                fobj.writestr(marker, '')
+                fobj.writestr('plugin.py', 'first copy')
+                with warnings.catch_warnings():
+                    warnings.simplefilter('ignore')
+                    fobj.writestr('plugin.py', 'second')
+            self.assert_rejected(data.getvalue().replace(b'first copy', b'damaged...'))
+
+    def test_files_which_are_folders(self):
+        for files in (
+            ('a', 'a/b.py'),
+            ('a/b', 'a.py', 'a/b/c.py'),
+            ('repo/a', 'repo/a/b.py'),
+            ('./a', 'a//b.py'),
+            # written after extraction
+            ('package-metadata.json/a',),
+            ('repo/.python-version/a', 'repo/b.py'),
+        ):
+            prefix = 'repo/' if files[0].startswith('repo/') else ''
+            self.assert_rejected(dict.fromkeys(files + (prefix + '.no-sublime-package',), ''))
+
+    def test_conflicts_do_not_matter_for_packed_packages(self):
+        self.assertIs(True, self.install({'a': '', 'a/b.py': '', 'a.py': ''}))
 
     def test_checksum_mismatch(self):
         self.assert_rejected({'plugin.py': ''}, sha256='0' * 64)

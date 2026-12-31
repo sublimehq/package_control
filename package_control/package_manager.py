@@ -683,9 +683,11 @@ class PackageManager:
 
             # Verify all files in advance, as an error while extracting them would
             # leave an incomplete package, after the installed one has been removed.
-            corrupt_file = package_zip.testzip()
-            if corrupt_file:
-                raise zipfile.BadZipfile('"{}" is corrupt'.format(corrupt_file))
+            # Note: `testzip()` checks only the last one of files with the same name.
+            for info in package_zip.infolist():
+                with package_zip.open(info) as fobj:
+                    while fobj.read(1 << 20):
+                        pass
 
             return package_zip
 
@@ -770,6 +772,43 @@ class PackageManager:
                 break
 
         return sep.join(common) + sep if common else ''
+
+    def _has_conflicting_files(self, name, zf, additional_files=()):
+        """
+        Whether extraction of an archive would fail, as it contains a path, which
+        needs to be a file and a folder at the same time
+
+        :param name:
+            The name of the package or library
+
+        :param zf:
+            The zipfile instance, whose file names are normalized by ``_common_folder()``
+
+        :param additional_files:
+            A list of files, which are written after extraction
+
+        :return:
+            A bool
+        """
+
+        paths = [path for path in zf.namelist() if not path.endswith('/')]
+        paths.extend(additional_files)
+        if sublime.platform() in ('windows', 'osx'):
+            paths = [path.lower() for path in paths]
+
+        # all files within a folder directly follow the folder itself
+        paths = sorted(path.split('/') for path in paths)
+        for path, other in zip(paths, paths[1:]):
+            if len(other) > len(path) and other[:len(path)] == path:
+                console_write(
+                    '''
+                    The archive for "%s" contains "%s" as file and folder, aborting
+                    ''',
+                    (name, '/'.join(path))
+                )
+                return True
+
+        return False
 
     def _extract_zip(self, name, zf, src_dir, dest_dir, exclude=[]):
         """
@@ -972,6 +1011,9 @@ class PackageManager:
 
             common_folder = self._common_folder(lib.name, library_zip)
             if common_folder is False:
+                return False
+
+            if self._has_conflicting_files(lib.name, library_zip):
                 return False
 
             should_retry = self._extract_zip(lib.name, library_zip, common_folder, tmp_library_dir)
@@ -1265,6 +1307,13 @@ class PackageManager:
                 unpack = True
             except KeyError:
                 unpack = False
+
+        if unpack and self._has_conflicting_files(
+            package_name,
+            package_zip,
+            [common_folder + 'package-metadata.json', common_folder + '.python-version']
+        ):
+            return False
 
         python_version = "3.3"
         have_python_version_file = False
