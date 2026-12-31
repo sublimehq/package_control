@@ -167,6 +167,29 @@ class InstallLibraryTests(LibraryTestCase):
         self.assertEqual({'foo.py', 'foo-1.0.0.dist-info'}, set(os.listdir(self.lib_dir)))
         self.assertTrue(library.find_installed(self.foo).is_managed())
 
+    def test_record_entries_outside_of_library_are_ignored(self):
+        add_files(self.lib_dir, {'victim/__init__.py': '', 'victim_mod.py': ''})
+        add_files(self.data_dir, {'outside.txt': ''})
+        # entries of empty files, which pass verification
+        digest = base64.urlsafe_b64encode(hashlib.sha256().digest()).rstrip(b'=').decode('utf-8')
+        for version, path in (
+            ('1.0.0', os.path.join(self.data_dir, 'outside.txt')),
+            ('2.0.0', './foo/__init__.py'),
+            ('3.0.0', '../foo/foo/__init__.py'),
+        ):
+            files = wheel('foo', version, {'foo/__init__.py': ''})
+            files['foo-{}.dist-info/RECORD'.format(version)] += (
+                path + ',sha256={},0\n'.format(digest)
+            )
+            self.assertTrue(self.install(files, version=version), path)
+            self.assertEqual(version, self.installed_version())
+            self.assertEqual(
+                {'foo', 'foo-{}.dist-info'.format(version), 'victim', 'victim_mod.py'},
+                set(os.listdir(self.lib_dir)),
+                path
+            )
+            self.assertIn('outside.txt', os.listdir(self.data_dir))
+
     def test_legacy_dependency(self):
         self.assertTrue(self.install({
             'repo/all/foo/__init__.py': 'code',
