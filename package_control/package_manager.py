@@ -30,6 +30,7 @@ from .package_io import (
     get_package_cache_dir,
     get_package_dir,
     get_package_module_cache_dir,
+    is_valid_package_name,
     list_sublime_package_dirs,
     list_sublime_package_files,
     package_file_exists,
@@ -1344,6 +1345,15 @@ class PackageManager:
                 return False
 
         package_name = package["name"]
+        if not is_valid_package_name(package_name):
+            console_write(
+                '''
+                The package "%s" can not be installed, as its name is invalid or reserved
+                ''',
+                package_name
+            )
+            return False
+
         release = package['releases'][0]
         new_version = release['version']
 
@@ -1416,7 +1426,18 @@ class PackageManager:
             pass
 
         if package_name != old_package_name:
-            self.rename_package(old_package_name, package_name)
+            try:
+                renamed = self.rename_package(old_package_name, package_name)
+            except OSError as e:
+                console_write(
+                    '''
+                    Unable to rename package "%s" to "%s": %s
+                    ''',
+                    (old_package_name, package_name, e)
+                )
+                renamed = False
+            if not renamed:
+                return False
 
         # Create and add package-metadata.json to downloaded package file.
         now = time.time()
