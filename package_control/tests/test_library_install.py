@@ -182,6 +182,13 @@ class InstallLibraryTests(LibraryTestCase):
         self.assertEqual('1.0.0', self.installed_version())
         self.assertTrue(library.find_installed(self.foo).is_managed())
 
+    def test_legacy_dependency_with_directory_entries(self):
+        # e.g. zips of GitHub with a single variant folder
+        self.assertTrue(self.install({
+            'repo/': '', 'repo/all/': '', 'repo/all/foo/': '', 'repo/all/foo/__init__.py': 'code',
+        }))
+        self.assertEqual(b'code', read_files(self.lib_dir)['foo/__init__.py'])
+
     def test_legacy_dependency_prefers_specific_variant(self):
         files = {'all/foo.py': 'all', 'st3/foo.py': 'st3', 'st3_amiga/foo.py': 'amiga'}
         self.assertTrue(self.install(files))

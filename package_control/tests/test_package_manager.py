@@ -159,6 +159,27 @@ class InstallPackedPackageTests(InstallTestCase):
                 self.assertEqual(b'text', files['sub/a.py'])
                 self.assertEqual(PYTHON, self.metadata(files)['python_version'])
 
+    def test_common_folder_of_directory_entries(self):
+        # zips of GitHub etc. contain entries for directories, which tell the root
+        # folder, even if it contains a single file or folder only
+        for entries, expected in (
+            (('repo/', 'repo/plugin.py'), {'plugin.py'}),
+            (('repo/', 'repo/sub/', 'repo/sub/a.py'), {'sub/a.py'}),
+            (('repo/', 'repo/sub/', 'repo/sub/a.py', 'repo/sub/b.py'), {'sub/a.py', 'sub/b.py'}),
+            (('./', './repo/', './repo/sub/', './repo/sub/a.py'), {'sub/a.py'}),
+            # no common folder
+            (('repo/', 'repo/a.py', 'other/'), {'repo/a.py'}),
+            (('sub/', 'sub/a.py', 'b.py'), {'sub/a.py', 'b.py'}),
+        ):
+            self.assertIs(True, self.install(dict.fromkeys(entries, '')))
+            files = set(self.read_packed('a')) - {'.python-version', 'package-metadata.json'}
+            self.assertEqual(expected, files, entries)
+
+        # special files are found in the root folder
+        self.assertIs(True, self.install({'repo/': '', 'repo/.no-sublime-package': ''}))
+        self.assertEqual({'.no-sublime-package', 'package-metadata.json'},
+                         set(self.read_unpacked('a')) - {'.python-version'})
+
     def test_python_package_files_are_dropped(self):
         # they'd prevent ST from loading plugins, but are required within sub modules
         self.install({'repo/__init__.py': '', 'repo/__main__.py': '', 'repo/sub/__init__.py': ''})
