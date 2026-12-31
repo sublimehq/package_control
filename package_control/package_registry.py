@@ -2,8 +2,10 @@ import sublime
 import threading
 
 from . import __version__, library
+from .cache import get_cache, set_cache
 from .console_write import console_write
 from .download_manager import update_url
+from .downloaders.rate_limit_exception import RateLimitException, RateLimitSkipException
 from .package_version import PackageVersion, version_sort
 from .providers import channel_provider_for, fetch_all, repo_provider_for
 from .providers.provider_exception import ProviderException
@@ -92,6 +94,29 @@ class PackageRegistry:
             raise
         else:
             self.state = STATE_FETCHED
+
+    def _report_failed_sources(self, failed_sources):
+        """
+        Print the errors of sources, which couldn't be fetched
+
+        Sources are fetched by each ``PackageManager`` again, so each message is
+        only printed once per ``cache_length`` period.
+
+        :param failed_sources:
+            A dict of URLs and exceptions
+        """
+
+        ttl = self.settings.get("cache_length", 300)
+        for url, exc in failed_sources.items():
+            message = str(exc)
+            # rate limits affect many URLs, one message per domain is enough
+            if not isinstance(exc, (RateLimitException, RateLimitSkipException)) and str(url) not in message:
+                message = "{}: {}".format(url, message)
+
+            cache_key = "failed_source." + message
+            if not get_cache(cache_key):
+                set_cache(cache_key, True, ttl)
+                console_write(message)
 
     def _fetch(self):
         providers = []
@@ -241,6 +266,8 @@ class PackageRegistry:
                 for name, exc in sorted(failed_sources.items()):
                     msg += "\n  - {}: {}".format(name, exc)
             console_write(msg)
+        else:
+            self._report_failed_sources(failed_sources)
 
         # apply results
         self.unavailable_libraries = unavailable_libraries
