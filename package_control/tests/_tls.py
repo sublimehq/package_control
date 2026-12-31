@@ -21,6 +21,9 @@ def server_context():
 
     context = ssl.SSLContext(getattr(ssl, 'PROTOCOL_TLS_SERVER', ssl.PROTOCOL_SSLv23))
     context.load_cert_chain(os.path.join(FIXTURE, 'server.crt'), os.path.join(FIXTURE, 'server.key'))
+    # OpenSSL 1.0.2, as used by ST3, only offers ECDHE cipher suites, if a curve is
+    # set. Windows' curl may fail to connect without them.
+    context.set_ecdh_curve('prime256v1')
     return context
 
 
