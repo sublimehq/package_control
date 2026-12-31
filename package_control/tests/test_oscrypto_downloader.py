@@ -1,6 +1,7 @@
 import socket
 import sys
 import threading
+import time
 
 from ..downloaders import DOWNLOADERS
 from ..downloaders.downloader_exception import DownloaderException
@@ -83,14 +84,7 @@ class ConnectProxy:
             pass
 
 
-class OscryptoProxyTests(SandboxTestCase):
-
-    """
-    Connections to the server are encrypted, no matter whether a proxy is used
-    """
-
-    INJECTED = b'HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nINJECTED'
-
+class OscryptoTestsMixin:
     def setUp(self):
         super().setUp()
         # Only test, where oscrypto is used, or known to work, as it crashes some platforms
@@ -104,6 +98,34 @@ class OscryptoProxyTests(SandboxTestCase):
         trust_test_ca(self)
         self.server = LoopbackServer(lambda path, headers: (200, {}, b'content'), server_context())
         self.addCleanup(self.server.close)
+
+
+class OscryptoClosedConnectionTests(OscryptoTestsMixin, SandboxTestCase):
+    def test_response_of_closed_connection(self):
+        """
+        Responses are received, even if the server closed the connection already
+        """
+
+        downloader = self.downloader_class({})
+        self.addCleanup(downloader.close)
+        write_request = downloader.write_request
+
+        def write_and_wait(*args):
+            write_request(*args)
+            # let the response and the end of the connection arrive before reading
+            time.sleep(0.5)
+
+        downloader.write_request = write_and_wait
+        self.assertEqual(b'content', downloader.download(self.server.url + '/a', '', 3, 1))
+
+
+class OscryptoProxyTests(OscryptoTestsMixin, SandboxTestCase):
+
+    """
+    Connections to the server are encrypted, no matter whether a proxy is used
+    """
+
+    INJECTED = b'HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nINJECTED'
 
     def download(self, scheme, proxy):
         self.addCleanup(proxy.close)
