@@ -1,7 +1,7 @@
 import json
 from urllib.parse import urlparse
 
-from ..download_manager import http_get, resolve_url, update_url
+from ..download_manager import http_get, is_local_url, resolve_url, update_url
 from .base_provider import BaseProvider
 from .provider_exception import (
     InvalidPackageNameException,
@@ -121,6 +121,20 @@ class RepositoryProvider(BaseProvider):
         super().__init__(url, settings)
         self.included_urls = set()
 
+    def _is_forbidden_url(self, url):
+        """
+        Only local sources may refer to local files, as remote ones could otherwise
+        make use of any file of the user, or on Windows of network shares.
+
+        :param url:
+            A URL found in the file of this provider
+
+        :return:
+            ``True``, if the URL must not be used
+        """
+
+        return is_local_url(url) and not is_local_url(self.url)
+
     def get_renamed_packages(self):
         """:return: A dict of the packages that have been renamed"""
 
@@ -192,6 +206,12 @@ class RepositoryProvider(BaseProvider):
         # Allow repositories to include other repositories, recursively
         repo_providers = []
         for include_url in reversed(content["includes"]):
+            if self._is_forbidden_url(include_url):
+                self.failed_sources[include_url] = ProviderException(
+                    "{} is a local file referenced by a remote repository.".format(include_url)
+                )
+                continue
+
             try:
                 url = update_url(resolve_url(self.url, include_url), False)
             except Exception as exc:
@@ -320,6 +340,8 @@ class RepositoryProvider(BaseProvider):
             # drop malformed releases
             if "url" in release and "version" in release:
                 release["url"] = resolve_url(self.url, release["url"])
+                if self._is_forbidden_url(release["url"]):
+                    continue
                 keep_only(release, allowed_url_release_keys)
                 if not isinstance(release.get("date"), str):
                     release["date"] = "1970-01-01 00:00:00"
@@ -484,6 +506,8 @@ class RepositoryProvider(BaseProvider):
             # drop malformed releases
             if "url" in release and "version" in release:
                 release["url"] = resolve_url(self.url, release["url"])
+                if self._is_forbidden_url(release["url"]):
+                    continue
                 keep_only(release, allowed_url_release_keys)
                 if not isinstance(release.get("date"), str):
                     release["date"] = "1970-01-01 00:00:00"
