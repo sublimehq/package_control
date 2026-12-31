@@ -756,7 +756,17 @@ class PackageManager:
         for info in zf.infolist():
             path = info.filename
 
-            if not path or path.endswith("/"):
+            if not path:
+                continue
+
+            split_path = [c for c in path.split(sep) if c and c != curdir]
+
+            # Directory entries aren't extracted, but tell which folder contains
+            # everything, even if it is a single file or folder only.
+            if path.endswith("/"):
+                # the root of the archive, e.g. "./", doesn't restrict it
+                if split_path:
+                    split_paths.append(split_path)
                 continue
 
             # Make sure there are no paths that look like security vulnerabilities
@@ -770,14 +780,14 @@ class PackageManager:
                 )
                 return False
 
-            split_path = [c for c in path.split(sep) if c and c != curdir]
-            split_paths.append(split_path)
+            # only folders can be a common folder, not the file itself
+            split_paths.append(split_path[:-1])
 
             # Note: `zipfile` uses `ZipInfo.orig_filename` to verify the archive
             info.filename = sep.join(split_path)
             zf.NameToInfo[info.filename] = info
 
-        # An archive containing at most one file can't have a common directory
+        # An archive containing a single file or folder only is not stripped
         if len(split_paths) < 2:
             return ''
 
