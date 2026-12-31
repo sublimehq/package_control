@@ -24,6 +24,15 @@ class CliDownloader:
         if os.path.exists(self.tmp_file):
             os.remove(self.tmp_file)
 
+    @staticmethod
+    def encode_config(text):
+        """
+        :return:
+            The bytes of a configuration file to be read by the program
+        """
+
+        return text.encode('mbcs' if os.name == 'nt' else 'utf-8')
+
     def find_binary(self, name):
         """
         Finds the given executable name in the system PATH
@@ -54,12 +63,18 @@ class CliDownloader:
 
         raise BinaryNotFoundError('The binary %s could not be located' % executable)
 
-    def execute(self, args):
+    def execute(self, args, input=None, env=None):
         """
         Runs the executable and args and returns the result
 
         :param args:
             A list of the executable path and all arguments to be passed to it
+
+        :param input:
+            Bytes to pass to the program via stdin
+
+        :param env:
+            The environment of the program or ``None`` to inherit the current one
 
         :return:
             The text output of the executable
@@ -82,9 +97,10 @@ class CliDownloader:
             startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
 
         proc = subprocess.Popen(
-            args, startupinfo=startupinfo, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            args, startupinfo=startupinfo, env=env,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
-        output, self.stderr = proc.communicate()
+        output, self.stderr = proc.communicate(input)
 
         if proc.returncode != 0:
             error = NonCleanExitError(proc.returncode)

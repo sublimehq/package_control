@@ -1,5 +1,6 @@
 import os
 import re
+import shutil
 import tempfile
 
 from ..ca_certs import get_ca_bundle_path
@@ -69,7 +70,19 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
             if cached:
                 return cached
 
-        self.tmp_file = tempfile.NamedTemporaryFile().name
+        # a private directory keeps other users from reading or replacing files
+        tmp_dir = tempfile.mkdtemp()
+        try:
+            self.tmp_file = os.path.join(tmp_dir, 'headers')
+            return self._download(url, error_message, timeout, tries)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def _download(self, url, error_message, timeout, tries):
+        """
+        Downloads a URL using ``self.tmp_file`` to receive the response headers
+        """
+
         command = [
             self.curl,
             '--connect-timeout',
@@ -94,9 +107,12 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
         # will use that instead of HTTP-level encoding.
         request_headers['Accept-Encoding'] = self.supported_encodings()
 
+        # credentials are passed via stdin, as other users can see the arguments
+        secrets = []
+
         auth_string = self.get_auth_string(url)
         if auth_string:
-            command.extend(['-u', auth_string])
+            secrets.append(('user', auth_string))
 
         for name, value in request_headers.items():
             command.extend(['--header', "%s: %s" % (name, value)])
@@ -133,7 +149,18 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
             command.append('--proxy-anyauth')
 
         if proxy_username or proxy_password:
-            command.extend(['-U', "%s:%s" % (proxy_username, proxy_password)])
+            secrets.append(('proxy-user', "%s:%s" % (proxy_username, proxy_password)))
+
+        config = None
+        if secrets:
+            command.extend(['--config', '-'])
+            config = self.encode_config(''.join(
+                '%s = "%s"\n' % (
+                    name,
+                    value.replace('\\', '\\\\').replace('"', '\\"').replace('\r', '\\r').replace('\n', '\\n')
+                )
+                for name, value in secrets
+            ))
 
         if http_proxy:
             os.putenv('http_proxy', http_proxy)
@@ -146,7 +173,7 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
         while tries > 0:
             tries -= 1
             try:
-                output = self.execute(command)
+                output = self.execute(command, input=config)
 
                 with open(self.tmp_file, 'r') as fobj:
                     headers_str = fobj.read()
