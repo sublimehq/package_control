@@ -4,6 +4,7 @@ import io
 import json
 import os
 import shutil
+import struct
 import unittest
 import warnings
 import zipfile
@@ -436,6 +437,31 @@ class RejectPackageTests(InstallTestCase):
                 offset = fobj.getinfo('plugin.py').header_offset + 30 + len('plugin.py')
             content = data.getvalue()
             self.assert_rejected(content[:offset] + b'\xff' * 10 + content[offset + 10:])
+
+    def test_size_limits(self):
+        content = archive({'a.py': 'x' * 100, 'b.py': 'x' * 100})
+        self.downloads[URL] = content
+        for limit, value in (
+            ('max_download_size', len(content)),
+            ('max_extracted_size', 200),
+            ('max_file_count', 2),
+        ):
+            manager = self.manager([package('a', release('2.0.0', OLD))])
+            setattr(manager, limit, value - 1)
+            self.assertIs(False, manager.install_package('a'), limit)
+            self.assertEqual([], os.listdir(self.installed_packages_dir))
+            setattr(manager, limit, value)
+            self.assertIs(True, manager.install_package('a'), limit)
+            manager.delete_package('a')
+
+    def test_understated_size_within_archive(self):
+        # size limits rely on declared sizes
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, 'w', zipfile.ZIP_DEFLATED) as fobj:
+            fobj.writestr('plugin.py', 'x' * 100000)
+        content = data.getvalue()
+        self.assertEqual(2, content.count(struct.pack('<L', 100000)))
+        self.assert_rejected(content.replace(struct.pack('<L', 100000), struct.pack('<L', 10)))
 
     def test_failed_download(self):
         self.assert_rejected({}, url='https://example.com/missing.zip')

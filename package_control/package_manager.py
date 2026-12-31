@@ -83,6 +83,11 @@ class PackageManager:
     release_policy = ReleaseAgePolicy()
     """Restricts which releases are used to update packages and libraries"""
 
+    # Generous limits of archives, to not exhaust memory or disk space
+    max_download_size = 512 * 1024 * 1024
+    max_extracted_size = 2 * 1024 * 1024 * 1024
+    max_file_count = 100000
+
     def __init__(self):
         """
         Constructs a new instance.
@@ -679,7 +684,20 @@ class PackageManager:
                     console_write('Rejected download for "%s" due to checksum mismatch!', name)
                     return False
 
+            if len(content) > self.max_download_size:
+                console_write('Rejected download for "%s" as it is too large!', name)
+                return False
+
             package_zip = zipfile.ZipFile(BytesIO(content))
+
+            # Note: `zipfile` never extracts more than the declared size of a file
+            files = package_zip.infolist()
+            if (
+                len(files) > self.max_file_count
+                or sum(info.file_size for info in files) > self.max_extracted_size
+            ):
+                console_write('Rejected download for "%s" as its content is too large!', name)
+                return False
 
             # Verify all files in advance, as an error while extracting them would
             # leave an incomplete package, after the installed one has been removed.
