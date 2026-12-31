@@ -1938,7 +1938,16 @@ class PackageManager:
             #
             # Note: move_package_dir_to_backup() already moves (and therefore removes)
             #       loosen package directory.
-            if not self.move_package_dir_to_backup(package_name):
+            backup_result = self.move_package_dir_to_backup(package_name)
+            if backup_result is False:
+                # The package file has been renamed already, so don't abort.
+                console_write(
+                    '''
+                    Keeping the directory of package "%s", as it could not be backed up
+                    ''',
+                    package_name
+                )
+            elif backup_result is None:
                 if self.settings.get('debug'):
                     console_write(
                         '''
@@ -1976,12 +1985,17 @@ class PackageManager:
             and should not be re-enabled
         """
 
+        was_listed = package_name in self.installed_packages()
         self.update_installed_packages(remove=package_name, persist=False)
 
         version = self.get_metadata(package_name).get('version')
 
         result = self.delete_package(package_name)
-        if result is not False:
+        if result is False:
+            # keep packages, which could not be removed
+            if was_listed and os.path.exists(get_package_dir(package_name)):
+                self.update_installed_packages(add=package_name, persist=False)
+        else:
             self.record_usage({
                 'package': package_name,
                 'operation': 'remove',
@@ -2023,11 +2037,23 @@ class PackageManager:
         package_file = get_installed_package_path(package_name)
         package_dir = get_package_dir(package_name)
 
+        can_delete_dir = os.path.exists(package_dir)
+
+        # Back up the directory first, so nothing is removed, if that fails.
+        #
+        # Note: move_package_dir_to_backup() already moves (and therefore removes)
+        #       loosen package directory.
+        backup_result = True
+        if can_delete_dir:
+            backup_result = self.move_package_dir_to_backup(package_name)
+            if backup_result is False:
+                console_write('The package "%s" is not removed', package_name)
+                return False
+
         # drop a deferred upgrade, which would restore the package at next start
         self._discard_file(package_file + '-new')
 
         can_delete_file = os.path.exists(package_file)
-        can_delete_dir = os.path.exists(package_dir)
 
         if not can_delete_file and not can_delete_dir:
             console_write(
@@ -2068,9 +2094,7 @@ class PackageManager:
                         )
                     result = None
 
-        # Note: move_package_dir_to_backup() already moves (and therefore removes)
-        #       loosen package directory.
-        if can_delete_dir and not self.move_package_dir_to_backup(package_name):
+        if backup_result is None:
             if self.settings.get('debug'):
                 console_write(
                     '''
