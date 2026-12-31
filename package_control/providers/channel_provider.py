@@ -155,7 +155,7 @@ class ChannelProvider(RepositoryProvider):
 
             if repo_url not in libs and repo_url not in pkgs:
                 try:
-                    url = update_url(resolve_url(self.url, repo_url), debug)
+                    url = update_url(resolve_url(self.url, repo_url.strip()), debug)
                 except Exception as exc:
                     self.failed_sources[repo_url] = exc
                     continue
@@ -183,7 +183,7 @@ class ChannelProvider(RepositoryProvider):
                 continue
 
             if repo_url not in repo_providers:
-                updated_repo_url = update_url(repo_url, debug)
+                updated_repo_url = update_url(repo_url.strip(), debug)
                 records = libs.get(repo_url, [])
                 for lib in self._migrate_records(records, migrate_lib, self.broken_libraries):
                     lib["source"] = updated_repo_url
