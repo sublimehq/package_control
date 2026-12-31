@@ -26,7 +26,7 @@ class RemoteFileUrlsTests(RegistryTestCase):
         }).encode('utf-8')
         for registry in (self.registry([CHANNEL]), self.registry(repositories=[REPOSITORY])):
             self.assertEqual({'a'}, registry.get_package_names())
-            self.assertEqual({'a'}, registry.get_libray_names())
+            self.assertEqual({'a'}, registry.get_library_names())
         self.assertEqual([CHANNEL, REPOSITORY], self.requests)
 
     def test_local_sources_may_refer_to_local_files(self):

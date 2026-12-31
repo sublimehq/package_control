@@ -31,5 +31,5 @@ class InvalidMetadataTypesTests(RegistryTestCase):
             # the well typed release of "int-version" is kept, a badly typed date is replaced
             self.assertEqual({'first', 'int-date', 'int-version', 'last'}, registry.get_package_names())
             self.assertEqual('1970-01-01 00:00:00', registry.get_package('int-date')['releases'][0]['date'])
-            self.assertEqual({'first', 'last'}, registry.get_libray_names())
+            self.assertEqual({'first', 'last'}, registry.get_library_names())
             self.assertEqual('last', registry.get_package('old')['name'])

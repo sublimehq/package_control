@@ -14,5 +14,5 @@ class LibraryVersionFilteringTests(RegistryTestCase):
             (True, ['2.0.0b1', '1.11.0-foo', '1.10.0', '1.9.0']),
         ):
             registry = self.registry(repositories=[REPOSITORY], install_prereleases=setting)
-            self.assertEqual({'a'}, registry.get_libray_names(), setting)
+            self.assertEqual({'a'}, registry.get_library_names(), setting)
             self.assertEqual(expected, [r['version'] for r in registry.get_library('a')['releases']])

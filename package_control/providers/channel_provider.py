@@ -95,6 +95,22 @@ class ChannelProvider(RepositoryProvider):
         - `proxy_password`
     """
 
+    __slots__ = ["repositories"]
+
+    def __init__(self, url, settings):
+        super().__init__(url, settings)
+        self.repositories = []
+
+    def get_repositories(self):
+        """
+        The URLs of all repositories listed by the channel
+
+        :return:
+            A list of absolute URLs
+        """
+        self.ensure_fetched()
+        return self.repositories
+
     def _fetch(self):
         """
         Retrieves and loads the JSON for other methods to use
@@ -163,6 +179,8 @@ class ChannelProvider(RepositoryProvider):
                 "{} is a local file referenced by a remote channel.".format(repo_url)
             )
             repo_urls.remove(repo_url)
+
+        self.repositories = [url for url in repo_urls if isinstance(url, str)]
 
         # fetch uncached repositories
         repo_providers = {}

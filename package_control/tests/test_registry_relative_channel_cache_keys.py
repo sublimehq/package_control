@@ -22,5 +22,5 @@ class RelativeChannelCacheKeysTests(RegistryTestCase):
             }).encode('utf-8')
             registry = self.registry([CHANNEL])
             self.assertEqual({'a'}, registry.get_package_names(), repo_url)
-            self.assertEqual({'b'}, registry.get_libray_names(), repo_url)
+            self.assertEqual({'b'}, registry.get_library_names(), repo_url)
             self.assertEqual([CHANNEL], self.requests)
