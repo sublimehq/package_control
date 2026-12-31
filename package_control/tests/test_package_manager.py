@@ -124,6 +124,20 @@ class InstallPackedPackageTests(InstallTestCase):
         for sha256 in (checksum, checksum.upper()):
             self.assertIs(True, self.install(content, sha256=sha256))
 
+    def test_trusted_unencrypted_downloads(self):
+        content = archive({'plugin.py': ''})
+        for url, sha256, settings in (
+            ('http://example.com/a.zip', hashlib.sha256(content).hexdigest(), {}),
+            ('http://localhost:8000/a.zip', None, {}),
+            ('http://127.0.0.1/a.zip', None, {}),
+            ('http://[::1]:8000/a.zip', None, {}),
+            ('http://Intranet:8000/a.zip', None, {'unverified_http_downloads': ['intranet']}),
+        ):
+            self.downloads[url] = content
+            info = dict(release('2.0.0', OLD), url=url, sha256=sha256)
+            manager = self.manager([package('a', info)], **settings)
+            self.assertIs(True, manager.install_package('a'), url)
+
     def test_common_folder_is_stripped(self):
         self.install({'repo-2.0.0/plugin.py': '', 'repo-2.0.0/sub/module.py': ''})
         files = set(self.read_packed('a')) - {'.python-version'}
@@ -440,6 +454,13 @@ class RejectPackageTests(InstallTestCase):
 
     def test_checksum_mismatch(self):
         self.assert_rejected({'plugin.py': ''}, sha256='0' * 64)
+
+    def test_unencrypted_download_without_checksum(self):
+        for host in ('example.com', 'localhost.example.com', '127.example.com'):
+            url = 'http://{}/a.zip'.format(host)
+            self.downloads[url] = archive({'plugin.py': ''})
+            self.assert_rejected({'plugin.py': ''}, url=url)
+        self.assertEqual([], self.requests)
 
     def test_corrupt_archive(self):
         self.assert_rejected(b'no zip archive')
