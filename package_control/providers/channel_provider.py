@@ -144,6 +144,19 @@ class ChannelProvider(RepositoryProvider):
 
         debug = self.settings.get("debug", False)
 
+        def absolute_url(url):
+            try:
+                return update_url(resolve_url(self.url, url.strip()), debug)
+            except Exception:
+                # invalid ones are reported below
+                return url
+
+        # Repositories and cache keys may be relative to the channel.
+        # Make them absolute to be able to compare them.
+        repo_urls = [absolute_url(url) for url in repo_urls]
+        libs = {absolute_url(url): records for url, records in libs.items()}
+        pkgs = {absolute_url(url): records for url, records in pkgs.items()}
+
         # neither read local files nor use cached records of them for remote channels
         for repo_url in [url for url in repo_urls if self._is_forbidden_url(url)]:
             self.failed_sources[repo_url] = ProviderException(
