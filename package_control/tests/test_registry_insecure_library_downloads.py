@@ -30,6 +30,6 @@ class InsecureLibraryDownloadsTests(RegistryTestCase):
             'libraries_cache': {'https://example.org': [library('cached', 'http://example.com/a.whl')]},
         }).encode('utf-8')
         registry = self.registry([CHANNEL], [REPOSITORY, 'http://example.org/repository.json'])
-        self.assertEqual({'hashed', 'secure', 'mixed'}, registry.get_libray_names())
+        self.assertEqual({'hashed', 'secure', 'mixed'}, registry.get_library_names())
         self.assertEqual(['1.0.0'], [r['version'] for r in registry.get_library('mixed')['releases']])
         self.assertEqual({'plain', 'upper', 'relative', 'cached'}, registry.unavailable_libraries)

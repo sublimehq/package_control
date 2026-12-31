@@ -40,7 +40,7 @@ class IncompatibleSourcePriorityTests(RegistryTestCase):
         registry = self.registry([CHANNEL], [REPOSITORY, other])
         names = {'repository', 'both', 'include', 'channel'}
         self.assertEqual(names, registry.get_package_names())
-        self.assertEqual(names, registry.get_libray_names())
+        self.assertEqual(names, registry.get_library_names())
         self.assertEqual({'neither'}, registry.unavailable_packages)
         self.assertEqual({'neither'}, registry.unavailable_libraries)
         # priority of compatible records is kept

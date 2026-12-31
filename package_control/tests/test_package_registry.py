@@ -199,7 +199,7 @@ class PackageRegistryTests(unittesting.TestCase):
         self.registry.settings.update({
             "repositories": [TEST_FIXTURES_URI + "fixture-01/repository-00.json"],
         })
-        self.assertEqual({"beautifulsoup4", "enum34", "jinja2"}, self.registry.get_libray_names())
+        self.assertEqual({"beautifulsoup4", "enum34", "jinja2"}, self.registry.get_library_names())
 
     def test_get_libraries_mapped(self):
         self.registry.settings.update({

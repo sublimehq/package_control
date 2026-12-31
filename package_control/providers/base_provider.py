@@ -260,6 +260,15 @@ class BaseProvider:
         self.ensure_fetched()
         return sorted(self.packages.values(), key=lambda pkg: pkg["name"].lower())
 
+    def get_repositories(self):
+        """
+        The URLs of the repositories, this provider reads
+
+        :return:
+            A list of URLs
+        """
+        return [self.url]
+
     def get_renamed_packages(self):
         """For API-compatibility with RepositoryProvider"""
         return {}

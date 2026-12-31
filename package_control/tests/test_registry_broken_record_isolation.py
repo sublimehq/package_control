@@ -34,7 +34,7 @@ class BrokenRecordIsolationTests(RegistryTestCase):
             }).encode('utf-8')
             for registry in (self.registry([CHANNEL]), self.registry(repositories=[REPOSITORY])):
                 self.assertEqual({'a', 'b'}, registry.get_package_names(), record)
-                self.assertEqual({'a', 'b'}, registry.get_libray_names(), record)
+                self.assertEqual({'a', 'b'}, registry.get_library_names(), record)
 
     def test_malformed_keys_do_not_affect_others(self):
         self.add_repository(

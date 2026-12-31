@@ -65,6 +65,7 @@ class PackageRegistry:
         "lock",
         "packages",
         "renamed_packages",
+        "repositories",
         "settings",
         "state",
         "unavailable_libraries",
@@ -79,6 +80,7 @@ class PackageRegistry:
         self.libraries = {}
         self.packages = {}
         self.renamed_packages = {}
+        self.repositories = []
         self.unavailable_libraries = set()
         self.unavailable_packages = set()
 
@@ -296,11 +298,15 @@ class PackageRegistry:
         else:
             self._report_failed_sources(failed_sources)
 
+        # providers are in ascending order of priority
+        repositories = [url for provider in reversed(providers) for url in provider.get_repositories()]
+
         # apply results
         self.default_channel_names = default_channel_names
         self.unavailable_libraries = unavailable_libraries
         self.unavailable_packages = unavailable_packages
         self.renamed_packages = renamed_packages
+        self.repositories = repositories
         self.libraries = supported_libraries
         self.packages = supported_packages
 
@@ -345,6 +351,16 @@ class PackageRegistry:
                 candidates[name].remove(pending[name])
                 broken_records[name] = exc
                 failed_names.add(name)
+
+    def get_repositories(self):
+        """
+        A list of URLs of all repositories.
+
+        :return:
+            Those of the "repositories" setting, followed by those of each channel
+        """
+        self.ensure_fetched()
+        return list(self.repositories)
 
     def get_libraries(self):
         """
@@ -408,7 +424,7 @@ class PackageRegistry:
         self.ensure_fetched()
         return self.libraries.get(name)
 
-    def get_libray_names(self):
+    def get_library_names(self):
         """
         A set of available library names in the registry
         """

@@ -87,7 +87,7 @@ class RegistrySourcesTests(RegistryTestCase):
             }).encode('utf-8')
             for registry in (self.registry([CHANNEL]), self.registry(repositories=[REPOSITORY])):
                 self.assertEqual({'first', 'last'}, registry.get_package_names(), name)
-                self.assertEqual({'first', 'last'}, registry.get_libray_names(), name)
+                self.assertEqual({'first', 'last'}, registry.get_library_names(), name)
 
             provider = repository_provider.RepositoryProvider(REPOSITORY, {})
             self.assertEqual([name], [name for name, _ in provider.get_broken_packages()])

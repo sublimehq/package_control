@@ -493,6 +493,86 @@ class PackageManager:
         # errors, then it just means there are not libraries for this machine
         return []
 
+    # The following methods are not used by Package Control itself, but are kept
+    # for other packages, which rely on the API of Package Control 4.2.
+
+    def get_mapped_name(self, package_name):
+        """:return: The name of the package after passing through mapping rules"""
+
+        return self.settings.get('package_name_map', {}).get(package_name, package_name)
+
+    def select_releases(self, package_name, releases):
+        """
+        Returns all releases in the list of releases that are compatible with
+        the current platform and version of Sublime Text
+
+        :param package_name:
+            The name of the package
+
+        :param releases:
+            A list of release dicts
+
+        :return:
+            A list of release dicts
+        """
+
+        install_prereleases = self.settings.get('install_prereleases')
+        allow_prereleases = (
+            install_prereleases is True
+            or isinstance(install_prereleases, list) and package_name in install_prereleases
+        )
+
+        return [
+            release for release in releases
+            if is_compatible_platform(release['platforms'])
+            and is_compatible_version(release['sublime_text'])
+            and (allow_prereleases or PackageVersion(release['version']).is_final)
+        ]
+
+    def list_repositories(self):
+        """
+        Returns a master list of all repositories pulled from all sources
+
+        These repositories come from the channels specified in the
+        "channels" setting, plus any repositories listed in the
+        "repositories" setting.
+
+        :return:
+            A list of all available repositories
+        """
+
+        return self.registry.get_repositories()
+
+    def fetch_available(self):
+        """
+        Fetch available packages and libraries from available sources, if not done yet
+        """
+
+        self.registry.ensure_fetched()
+
+    def list_available_libraries(self):
+        """
+        Returns a master list of every available library from all sources that
+        are compatible with this platform and version of Sublime Text
+
+        :return:
+            A dict of normalized library names and their records
+        """
+
+        self.registry.ensure_fetched()
+        return dict(self.registry.libraries)
+
+    def list_available_packages(self):
+        """
+        Returns a master list of every available package from all sources
+
+        :return:
+            A dict of package names and their records
+        """
+
+        self.registry.ensure_fetched()
+        return dict(self.registry.packages)
+
     def list_libraries(self):
         """
         :return:
