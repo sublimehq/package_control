@@ -989,6 +989,31 @@ class PackedPackageMessagesTests(MessagesTests):
 class UsageTests(InstallTestCase):
     SETTINGS = {'submit_url': 'https://old.example.com', 'submit_usage_url': 'https://new.example.com'}
 
+    def usage_manager(self, **settings):
+        manager = self.manager(**dict(self.SETTINGS, **settings))
+        manager.registry.public_names.add('a')
+        return manager
+
+    def test_unknown_packages_are_not_submitted(self):
+        # e.g. private or locally developed ones
+        for operation in ('install', 'upgrade', 'remove'):
+            self.usage_manager(submit_usage=True).record_usage({'package': 'secret', 'operation': operation})
+        self.assertEqual([], self.requests)
+
+        self.add_packed('secret', {}, version='1.0.0')
+        self.assertIs(True, self.usage_manager(submit_usage=True).remove_package('secret'))
+        self.assertEqual([], self.requests)
+
+        # must be recorded, before it is listed in the default channel
+        self.usage_manager(submit_usage=True).record_usage({'package': 'Package Control', 'operation': 'install'})
+        self.assertEqual(2, len(self.requests))
+
+    def test_registry_errors_do_not_cause_failures(self):
+        manager = self.usage_manager(submit_usage=True)
+        manager.registry.is_public_package = fail
+        manager.record_usage({'package': 'a', 'operation': 'remove'})
+        self.assertEqual([], self.requests)
+
     def test_nothing_is_submitted_if_disabled(self):
         self.manager(submit_usage=False, **self.SETTINGS).record_usage({'package': 'a', 'operation': 'install'})
         self.assertEqual([], self.requests)
@@ -999,7 +1024,7 @@ class UsageTests(InstallTestCase):
                 return b'{"result": "success"}' if 'old.' in url else b'OK'
 
         self.downloads = Downloads()
-        self.manager(submit_usage=True, **self.SETTINGS).record_usage({'package': 'a', 'operation': 'install'})
+        self.usage_manager(submit_usage=True).record_usage({'package': 'a', 'operation': 'install'})
         old, new = self.requests
         self.assertTrue(old.startswith('https://old.example.com?'))
         self.assertIn('package=a', old)
@@ -1020,7 +1045,7 @@ class UsageTests(InstallTestCase):
         self.downloads = Downloads()
         for response in (None, b'', b'\xff', b'[]', b'{}', b'{"result": "error"}'):
             self.requests.clear()
-            self.manager(submit_usage=True, **self.SETTINGS).record_usage({'package': 'a', 'operation': 'install'})
+            self.usage_manager(submit_usage=True).record_usage({'package': 'a', 'operation': 'install'})
             self.assertEqual(['https://old.example.com', 'https://new.example.com'],
                              [url.split('?')[0] for url in self.requests], response)
 

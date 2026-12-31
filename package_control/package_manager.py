@@ -2300,6 +2300,15 @@ class PackageManager:
         if not self.settings.get('submit_usage'):
             return
 
+        # names of private or locally developed packages must not be sent
+        if params['package'] != 'Package Control':
+            try:
+                if not self.registry.is_public_package(params['package']):
+                    return
+            except Exception as e:
+                console_write('Not submitting usage information: %s', e)
+                return
+
         params['package_control_version'] = __version__
         params['sublime_platform'] = sublime.platform()
         params['sublime_version'] = sublime.version()

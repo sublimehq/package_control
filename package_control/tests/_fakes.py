@@ -88,6 +88,11 @@ class FakeRegistry:
         self.libraries = {lib['name']: lib for lib in libraries}
         self.unavailable_packages = set()
         self.unavailable_libraries = set()
+        # names known to the default channel
+        self.public_names = set(self.packages)
+
+    def is_public_package(self, name):
+        return name in self.public_names
 
     def get_package_names(self):
         return set(self.packages)
