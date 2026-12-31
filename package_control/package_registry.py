@@ -5,7 +5,7 @@ from . import __version__, library
 from .console_write import console_write
 from .download_manager import update_url
 from .package_version import PackageVersion, version_sort
-from .providers import channel_provider_for, repo_provider_for
+from .providers import channel_provider_for, fetch_all, repo_provider_for
 from .providers.provider_exception import ProviderException
 from .selectors import is_compatible_platform, is_compatible_python, is_compatible_version
 
@@ -143,10 +143,7 @@ class PackageRegistry:
                     "{} is not a supported repository.".format(url)
                 )
 
-        # run in parallel
-        # todo: run in parallel
-        for provider in providers:
-            provider.fetch()
+        fetch_all(providers)
 
         # merge in strict order
         broken_libraries = {}

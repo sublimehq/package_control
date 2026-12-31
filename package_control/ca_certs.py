@@ -1,5 +1,6 @@
 import os
 import sys
+from threading import Lock
 
 from . import sys_path
 from .console_write import console_write
@@ -35,6 +36,10 @@ and least amount of public key size.
 """
 
 
+_bundle_lock = Lock()
+"""Prevent concurrent downloads from reading partially written CA bundles"""
+
+
 def get_ca_bundle_path(settings):
     """
     Return the path to the merged system and user ca bundles
@@ -49,6 +54,11 @@ def get_ca_bundle_path(settings):
         The filesystem path to the merged ca bundle path
     """
 
+    with _bundle_lock:
+        return _merge_ca_bundles(settings)
+
+
+def _merge_ca_bundles(settings):
     ca_bundle_dir = sys_path.pc_cache_dir()
     if not ca_bundle_dir:
         raise ValueError("Unknown Package Control cache directory")
