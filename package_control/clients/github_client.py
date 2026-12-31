@@ -226,8 +226,8 @@ class GitHubClient(JSONApiClient):
 
         def _get_releases(user_repo, tag_prefix=None, page_size=100):
             used_versions = set()
-            for page in range(100):
-                query_string = urlencode({'page': page * page_size, 'per_page': page_size})
+            for page in range(1, 101):
+                query_string = urlencode({'page': page, 'per_page': page_size})
                 api_url = self._api_url(user_repo, '/releases?{}'.format(query_string))
                 releases = self.fetch_json(api_url)
 
@@ -326,8 +326,8 @@ class GitHubClient(JSONApiClient):
 
         def _get_releases(user_repo, tag_prefix=None, page_size=100):
             used_versions = set()
-            for page in range(100):
-                query_string = urlencode({'page': page * page_size, 'per_page': page_size})
+            for page in range(1, 101):
+                query_string = urlencode({'page': page, 'per_page': page_size})
                 tags_url = self._api_url(user_repo, '/tags?{}'.format(query_string))
                 tags_json = self.fetch_json(tags_url)
 
