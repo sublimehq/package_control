@@ -158,7 +158,8 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
                 (redact(http_proxy), redact(https_proxy), proxy_username, proxy_password and REDACTED)
             )
 
-        command.append(url)
+        # the URL must never be treated as an option
+        command.extend(['--', url])
 
         if http_proxy:
             os.putenv('http_proxy', http_proxy)

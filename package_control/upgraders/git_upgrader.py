@@ -1,6 +1,7 @@
 import os
 
 from ..cache import get_cache, set_cache
+from ..console_write import console_write
 from ..processes import list_process_names
 from ..show_error import show_error
 from .vcs_upgrader import VcsUpgrader
@@ -80,6 +81,16 @@ class GitUpgrader(VcsUpgrader):
             return False
 
         remote_branch = res.replace('refs/heads/', '')
+
+        # git would treat them as options, `git pull` even if passed after `--`
+        if remote.startswith('-') or remote_branch.startswith('-'):
+            console_write(
+                '''
+                Not updating "%s", as the name of its remote "%s" or branch "%s" is invalid.
+                ''',
+                (self.working_copy, remote, remote_branch)
+            )
+            return False
 
         return {
             'branch': branch,
