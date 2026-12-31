@@ -83,6 +83,21 @@ def http_get(url, settings, error_message=''):
     return result
 
 
+def is_local_url(url):
+    """
+    Indicates if a URL refers to the file system
+
+    :param url:
+        The URL to check
+
+    :return:
+        ``True`` for "file:" URLs
+    """
+
+    # whitespace is stripped by urllib before opening an URL
+    return isinstance(url, str) and url.strip()[:5].lower() == 'file:'
+
+
 def from_uri(uri: str) -> str:  # roughly taken from Python 3.13
     """Return a new path from the given 'file' URI."""
     if not uri.lower().startswith('file:'):

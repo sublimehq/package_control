@@ -144,6 +144,13 @@ class ChannelProvider(RepositoryProvider):
 
         debug = self.settings.get("debug", False)
 
+        # neither read local files nor use cached records of them for remote channels
+        for repo_url in [url for url in repo_urls if self._is_forbidden_url(url)]:
+            self.failed_sources[repo_url] = ProviderException(
+                "{} is a local file referenced by a remote channel.".format(repo_url)
+            )
+            repo_urls.remove(repo_url)
+
         # fetch uncached repositories
         repo_providers = {}
         for repo_url in repo_urls:
