@@ -539,6 +539,9 @@ class RepositoryProvider(BaseProvider):
                 release["platforms"] = ["*"]
             elif isinstance(release["platforms"], str):
                 release["platforms"] = [release["platforms"]]
+            # no default, as ".python-version" of the package applies, if not specified
+            if isinstance(release.get("python_versions"), str):
+                release["python_versions"] = [release["python_versions"]]
             if "sublime_text" not in release:
                 release["sublime_text"] = "*"
 
