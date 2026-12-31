@@ -87,6 +87,7 @@ def is_valid_release(release):
     return (
         isinstance(release["sublime_text"], str)
         and isinstance(release["platforms"], list)
+        and all(isinstance(platform, str) for platform in release["platforms"])
         and isinstance(release.get("python_versions", []), (list, str))
         and isinstance(release.get("url", ""), str)
         and isinstance(release.get("version", ""), str)
