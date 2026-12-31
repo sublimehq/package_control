@@ -804,7 +804,7 @@ class PackageManager:
             if not source or source.endswith("/"):
                 continue
 
-            if source in exclude:
+            if source in exclude or is_vcs_path(source[len(src_dir):]):
                 continue
 
             if is_win and any(c in source for c in ':*?"<>|'):
@@ -990,6 +990,8 @@ class PackageManager:
 
             if new_did_name:
                 temp_did = library.distinfo.DistInfoDir(tmp_library_dir, new_did_name)
+                # they haven't been extracted
+                temp_did.remove_from_record(is_vcs_path)
                 _, modified_ris = temp_did.verify_files()
                 modified_paths = {mri.absolute_path for mri in modified_ris}
                 if modified_paths:
@@ -1440,7 +1442,10 @@ class PackageManager:
                     pkg.writestr('package-metadata.json', json.dumps(metadata))
                     for zipinfo in package_zip.infolist():
                         path = zipinfo.filename
-                        if path and not path.endswith("/") and path not in ignored_files:
+                        if (
+                            path and not path.endswith("/") and path not in ignored_files
+                            and not is_vcs_path(path[len(common_folder):])
+                        ):
                             pkg.writestr(
                                 zipinfo.filename[len(common_folder):],
                                 package_zip.read(zipinfo),
@@ -2179,3 +2184,21 @@ class PackageManager:
                     ''',
                     params['pkg']
                 )
+
+
+def is_vcs_path(path):
+    """
+    Whether a file of an archive belongs to a git or hg repository
+
+    Those must never be installed, as the configuration of a repository can make
+    ``git`` and ``hg`` execute arbitrary commands, while looking for updates.
+
+    :param path:
+        The path of the file, using "/" as separator
+
+    :return:
+        A bool
+    """
+
+    # Note: Windows ignores trailing dots and spaces, as well as case
+    return any(c.rstrip('. ').lower() in ('.git', '.hg') for c in path.split('/'))

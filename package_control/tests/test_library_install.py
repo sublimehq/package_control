@@ -191,6 +191,22 @@ class InstallLibraryTests(LibraryTestCase):
             self.assertTrue(self.install(files, version='2.0.0'))
             self.assertEqual(b'st4', read_files(self.lib_dir)['foo.py'])
 
+    def test_vcs_directories_are_skipped(self):
+        files = {'foo/__init__.py': '', '.git/config': '', 'foo/.HG/hgrc': ''}
+        self.assertTrue(self.install(wheel('foo', '1.0.0', files)))
+        self.assertEqual({'foo', 'foo-1.0.0.dist-info'}, set(os.listdir(self.lib_dir)))
+        self.assertEqual(['__init__.py'], os.listdir(os.path.join(self.lib_dir, 'foo')))
+        lib = library.find_installed(self.foo)
+        self.assertEqual(set(), lib.dist_info.verify_files()[1])
+
+    def test_vcs_directories_of_legacy_dependency_are_skipped(self):
+        self.assertTrue(self.install({
+            'repo/.git/config': '', 'repo/all/.git/config': '', 'repo/all/foo/__init__.py': '',
+            'repo/all/foo/.hg/hgrc': '',
+        }))
+        self.assertEqual({'foo', 'foo-1.0.0.dist-info'}, set(os.listdir(self.lib_dir)))
+        self.assertEqual(['__init__.py'], os.listdir(os.path.join(self.lib_dir, 'foo')))
+
     def test_upgrade(self):
         self.assertTrue(self.install(wheel('foo', '1.0.0', {'foo/old.py': '', 'foo_old.py': ''})))
         self.assertTrue(self.install(wheel('foo', '2.0.0', {'foo/new.py': ''}), version='2.0.0'))
