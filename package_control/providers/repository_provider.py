@@ -94,10 +94,9 @@ def is_valid_release(release):
 
 
 def latest_release_date(releases):
-    # assumes first release to be the latest one
-    for release in releases:
-        if "date" in release:
-            return release["date"]
+    # releases are not necessarily sorted by date
+    dates = [release["date"] for release in releases if isinstance(release.get("date"), str)]
+    return max(dates) if dates else None
 
 
 class RepositoryProvider(BaseProvider):
