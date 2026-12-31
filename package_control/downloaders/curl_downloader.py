@@ -105,6 +105,8 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
         if secure_url_match is not None:
             bundle_path = shortpath(get_ca_bundle_path(self.settings))
             command.extend(['--cacert', bundle_path])
+            # don't follow redirects to unencrypted connections
+            command.extend(['--proto-redir', '=https'])
 
         debug = self.settings.get('debug')
         # We always trigger debug output so that we can detect certain errors

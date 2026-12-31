@@ -155,6 +155,11 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
                 result = self.execute(command)
 
                 general, headers = self.parse_output(True)
+                # wget can't be told not to follow such redirects, so discard the result
+                if secure_url_match and re.search(r'(?:^|, )(?:http|ftp):', headers.get('location', ''), re.I):
+                    raise DownloaderException(
+                        '%s Refusing redirect to unencrypted connection downloading %s.' % (error_message, url)
+                    )
                 encoding = headers.get('content-encoding')
                 result = self.decode_response(encoding, result)
 
