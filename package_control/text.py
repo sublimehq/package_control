@@ -1,3 +1,4 @@
+import html
 import re
 from textwrap import dedent
 
@@ -62,3 +63,24 @@ def format(string, params=None, strip=True, indent=None):
         output = indent + output.replace('\n', '\n' + indent)
 
     return output
+
+
+def html_link(url):
+    """
+    Creates a link to be displayed in quick panels
+
+    Only web links are allowed, as URLs are provided by 3rd parties and ST also
+    accepts e.g. ``subl:`` links, which run arbitrary commands.
+
+    :param url:
+        The URL to link to
+
+    :return:
+        A minihtml link or an empty string, if ``url`` is not a web URL.
+    """
+
+    if not isinstance(url, str) or not re.match(r'https?://', url, re.I):
+        return ''
+
+    url = html.escape(url)
+    return '<a href="{}">{}</a>'.format(url, re.sub(r'^https?://', '', url, flags=re.I))

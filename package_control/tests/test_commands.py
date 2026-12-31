@@ -1,12 +1,22 @@
 import json
 import sys
+from collections import namedtuple
 from unittest import mock
 
 import sublime
 
-from .. import commands
+from .. import commands, package_tasks
+from ..commands import existing_packages_command, list_available_libraries_command
 from ..package_disabler import PackageDisabler
-from ._fakes import SandboxTestCase, WorkerLock, add_files
+from ._fakes import OLD, SandboxTestCase, WorkerLock, add_files, fake_runner, package, release
+
+QuickPanelItem = namedtuple('QuickPanelItem', 'trigger details annotation')
+EVIL_URLS = (
+    'subl:exec {"shell_cmd": "calc"}',
+    'file:///C:/Windows/System32/calc.exe',
+    'javascript:alert(1)',
+    ' http://example.com',
+)
 
 
 class ListPackagesTests(SandboxTestCase):
@@ -45,6 +55,91 @@ class ListPackagesTests(SandboxTestCase):
 
     def test_revert_package(self):
         self.assertEqual({'Python'}, self.list_packages(commands.RevertPackageCommand))
+
+
+class QuickPanelLinkTests(SandboxTestCase):
+
+    """
+    Quick panel items are rendered as minihtml, which may run commands on click
+    """
+
+    def setUp(self):
+        super().setUp()
+        # not available in ST3
+        patcher = mock.patch.object(sublime, 'QuickPanelItem', QuickPanelItem, create=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for module in (package_tasks, existing_packages_command, list_available_libraries_command):
+            self.patch(module, 'USE_QUICK_PANEL_ITEM', True)
+        self.window = mock.Mock()
+        self.patch(sublime, 'active_window', lambda: self.window)
+
+    def items(self):
+        return self.window.show_quick_panel.call_args[0][0]
+
+    def installed(self, **metadata):
+        """
+        :return:
+            The details of the only item listed by List Packages
+        """
+
+        self.add_unpacked('a', {'package-metadata.json': json.dumps(metadata)})
+        with mock.patch.object(existing_packages_command, 'PackageManager', self.manager):
+            commands.ListPackagesCommand().run()
+        item, = self.items()
+        return item.details
+
+    def available(self, **info):
+        """
+        :return:
+            The details of an item listed by Install Package
+        """
+
+        info = dict(package('b', release('1.0.0', OLD)), **info)
+        runner = fake_runner(self.manager([info]), mock.Mock())
+        task, = runner.create_package_tasks([runner.INSTALL], include_packages={'b'})
+        item, = runner.render_quick_panel_items([task])
+        return item.details
+
+    def library(self, **info):
+        """
+        :return:
+            The details of an item listed by List Available Libraries
+        """
+
+        info = dict({'name': 'c', 'description': '', 'issues': '', 'releases': [release('1.0.0', OLD)]}, **info)
+        list_available_libraries_command.ListAvailableLibrariesCommand().show_quick_panel_st4([info])
+        item, = self.items()
+        return item.details
+
+    def test_web_links(self):
+        url = 'https://example.com/?a="<b>"&c'
+        link = '<a href="https://example.com/?a=&quot;&lt;b&gt;&quot;&amp;c">' \
+            'example.com/?a=&quot;&lt;b&gt;&quot;&amp;c</a>'
+        self.assertIn(link, self.installed(url=url)[1])
+        self.assertIn(link, self.available(homepage=url)[1])
+        self.assertIn(link, self.library(issues=url)[1])
+
+    def test_other_links(self):
+        for url in EVIL_URLS:
+            for details in (self.installed(url=url), self.available(homepage=url), self.library(issues=url)):
+                self.assertNotIn('<a ', ''.join(details), url)
+
+    def test_installed_version_is_escaped(self):
+        details = self.installed(version='<a href="subl:exit">click</a>')
+        self.assertIn('v&lt;a href=&quot;subl:exit&quot;&gt;click&lt;/a&gt;', details[1])
+        self.assertNotIn('<a ', details[1])
+
+    def test_values_of_wrong_type(self):
+        for value in (None, 5, ['x'], {'x': 'y'}):
+            details = self.installed(
+                url=value, description=value, version=value, install_time='x', upgrade_time=value
+            )
+            self.assertEqual(['<em>No description provided</em>', '<em>goto unknown version</em>'], details)
+            details = self.available(homepage=value, description=value, last_modified=value)
+            self.assertIn('No description provided', details[0])
+            self.assertNotIn('<a ', details[1])
+            self.assertEqual([''], self.library(issues=value, description=value))
 
 
 class EnableDisablePackagesTests(SandboxTestCase):

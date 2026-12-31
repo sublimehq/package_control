@@ -6,6 +6,7 @@ from datetime import datetime
 
 import sublime
 
+from . import text
 from .console_write import console_write
 from .operation_lock import exclusive, operation_lock
 from .package_disabler import PackageDisabler
@@ -42,13 +43,16 @@ class PackageInstallTask(BasePackageTask):
         description = None
         if self.update_info:
             description = self.update_info.get('description')
-        return description or 'No description provided'
+        if not isinstance(description, str) or not description:
+            return 'No description provided'
+        return description
 
     @property
     def package_homepage(self):
         if not self.update_info:
             return ""
-        return self.update_info['homepage']
+        homepage = self.update_info.get('homepage')
+        return homepage if isinstance(homepage, str) else ""
 
     @property
     def available_name(self):
@@ -601,7 +605,7 @@ class PackageTaskRunner(PackageDisabler):
         """
 
         version = self.manager.get_metadata(package_name).get('version')
-        return PackageVersion(version) if version else None
+        return PackageVersion(version) if version and isinstance(version, str) else None
 
     def install_package(self, package_name, unattended=False):
         """
@@ -795,17 +799,16 @@ class PackageTaskRunner(PackageDisabler):
                 description = '<em>{}</em>'.format(html.escape(task.package_description))
 
                 if final_line:
-                    final_line = '<em>{}</em>'.format(final_line)
+                    final_line = '<em>{}</em>'.format(html.escape(final_line))
 
-                homepage = html.escape(task.package_homepage)
-                homepage_display = re.sub(r'^https?://', '', homepage)
-                if homepage_display:
+                homepage_link = text.html_link(task.package_homepage)
+                if homepage_link:
                     if final_line:
                         final_line += ' '
-                    final_line += '<a href="{}">{}</a>'.format(homepage, homepage_display)
+                    final_line += homepage_link
 
                 annotation = ''
-                if task.last_modified:
+                if isinstance(task.last_modified, str):
                     try:
                         # strip time as it is not of interrest and to be permissive with repos,
                         # which don't provide full timestamp.

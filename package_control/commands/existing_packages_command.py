@@ -6,7 +6,7 @@ import re
 import sublime
 import sublime_plugin
 
-from .. import package_io
+from .. import package_io, text
 from ..package_manager import PackageManager
 from ..show_error import show_message
 
@@ -29,7 +29,7 @@ class ExistingPackagesCommand(sublime_plugin.ApplicationCommand):
         default_packages = manager.list_default_packages()
         default_version = 'built-in v' + sublime.version()
 
-        url_pattern = re.compile(r'^(?:file:///|https?://)')
+        url_pattern = re.compile(r'^https?://', re.I)
 
         package_list = []
         for package in sorted(self.list_packages(manager), key=lambda s: s.lower()):
@@ -45,10 +45,12 @@ class ExistingPackagesCommand(sublime_plugin.ApplicationCommand):
                 package_dir = package_io.get_package_dir(package)
 
                 description = metadata.get('description')
-                if not description:
+                if not isinstance(description, str) or not description:
                     description = 'No description provided'
 
                 version = metadata.get('version')
+                if not isinstance(version, str):
+                    version = None
                 if not version and os.path.exists(os.path.join(package_dir, '.git')):
                     installed_version = 'git repository'
                 elif not version and os.path.exists(os.path.join(package_dir, '.hg')):
@@ -59,21 +61,25 @@ class ExistingPackagesCommand(sublime_plugin.ApplicationCommand):
                 install_time = metadata.get('install_time')
                 upgrade_time = metadata.get('upgrade_time')
 
-                url = metadata.get('url', '')
+                url = metadata.get('url')
+                if not isinstance(url, str):
+                    url = ''
 
             if USE_QUICK_PANEL_ITEM:
                 description = '<em>{}</em>'.format(html.escape(description))
-                final_line = '<em>' + action + installed_version + '</em>'
-                url = html.escape(url)
-                url_display = url_pattern.sub('', url)
-                if url_display:
-                    final_line += '; <a href="{}">{}</a>'.format(url, url_display)
+                final_line = '<em>' + html.escape(action + installed_version) + '</em>'
+                url_link = text.html_link(url)
+                if url_link:
+                    final_line += '; ' + url_link
 
                 annotation = ''
-                if upgrade_time:
-                    annotation = datetime.datetime.fromtimestamp(upgrade_time).strftime('Updated on %a %b %d, %Y')
-                elif install_time:
-                    annotation = datetime.datetime.fromtimestamp(install_time).strftime('Installed on %a %b %d, %Y')
+                try:
+                    if upgrade_time:
+                        annotation = datetime.datetime.fromtimestamp(upgrade_time).strftime('Updated on %a %b %d, %Y')
+                    elif install_time:
+                        annotation = datetime.datetime.fromtimestamp(install_time).strftime('Installed on %a %b %d, %Y')
+                except (OSError, OverflowError, TypeError, ValueError):
+                    pass
 
                 package_entry = sublime.QuickPanelItem(package, [description, final_line], annotation)
             else:
