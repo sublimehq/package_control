@@ -165,6 +165,12 @@
 	// it will be removed from storage.
 	"http_cache_length": 604800,
 
+	// Packages and libraries are only downloaded via unencrypted http, if their
+	// release information contains a "sha256" checksum. Domains listed here are
+	// exempt from this rule, e.g.: ["packages.example.lan"]. Local servers, such
+	// as "localhost", are always exempt.
+	"unverified_http_downloads": [],
+
 	// User agent for HTTP requests. If "%s" is present, will be replaced
 	// with the current version.
 	"user_agent": "Package Control v%s",

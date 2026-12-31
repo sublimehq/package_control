@@ -14,7 +14,7 @@ from functools import partial
 from io import BytesIO
 from stat import S_IXUSR
 from threading import RLock
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 import sublime
 
@@ -136,6 +136,7 @@ class PackageManager:
             'submit_usage',
             'submit_usage_url',
             'timeout',
+            'unverified_http_downloads',
             'user_agent'
         ]
         for setting in setting_names:
@@ -675,8 +676,46 @@ class PackageManager:
 
         return {lib for lib in installed_libraries - required_libraries if lib.is_managed()}
 
+    def _is_download_allowed(self, url):
+        """
+        Determines whether a release without checksum may be downloaded
+
+        Its content can be replaced by anyone on the way, if the connection is
+        not encrypted. Local servers and domains listed in the
+        "unverified_http_downloads" setting are trusted nevertheless.
+
+        :param url:
+            The URL of the release
+
+        :return:
+            A boolean
+        """
+
+        url_info = urlparse(url)
+        if url_info.scheme not in ('http', 'ftp'):
+            return True
+
+        hostname = url_info.hostname or ''
+        if re.match(r'(?:localhost|::1|127(?:\.\d+){3})\Z', hostname):
+            return True
+
+        domains = self.settings.get('unverified_http_downloads')
+        return isinstance(domains, list) and (hostname in domains or url_info.netloc in domains)
+
     def _download_zip_file(self, name, url, sha256=None):
         try:
+            if not sha256 and not self._is_download_allowed(url):
+                console_write(
+                    '''
+                    Rejected download for "%s", because "%s" is not encrypted and
+                    the release does not provide a "sha256" checksum. To download it
+                    nevertheless, add the domain to the "unverified_http_downloads"
+                    setting.
+                    ''',
+                    (name, url)
+                )
+                return False
+
             content = http_get(url, self.settings, '')
             if sha256:
                 content_hash = hashlib.sha256(content).hexdigest()
