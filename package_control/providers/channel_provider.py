@@ -122,10 +122,19 @@ class ChannelProvider(RepositoryProvider):
         # fetch uncached repositories
         repo_providers = {}
         for repo_url in repo_urls:
-            if repo_url not in libs and repo_url not in pkgs:
-                repo_provider = repo_provider_for(
-                    update_url(resolve_url(self.url, repo_url), debug), self.settings
+            if not isinstance(repo_url, str):
+                self.failed_sources[str(repo_url)] = ProviderException(
+                    "{} is not a supported repository.".format(repo_url)
                 )
+                continue
+
+            if repo_url not in libs and repo_url not in pkgs:
+                try:
+                    url = update_url(resolve_url(self.url, repo_url), debug)
+                except Exception as exc:
+                    self.failed_sources[repo_url] = exc
+                    continue
+                repo_provider = repo_provider_for(url, self.settings)
                 if repo_provider:
                     repo_providers[repo_url] = repo_provider
                 else:
@@ -139,14 +148,19 @@ class ChannelProvider(RepositoryProvider):
 
         # merge in strict order
         for repo_url in reversed(repo_urls):
+            if not isinstance(repo_url, str):
+                continue
+
             if repo_url in repo_providers:
                 self.update(repo_providers[repo_url])
             else:
                 updated_repo_url = update_url(repo_url, debug)
-                for lib in filter(None, map(migrate_lib, libs.get(repo_url, []))):
+                records = libs.get(repo_url, [])
+                for lib in self._migrate_records(records, migrate_lib, self.broken_libraries):
                     lib["source"] = updated_repo_url
                     self.libraries[lib["name"]] = lib
-                for pkg in filter(None, map(migrate_pkg, pkgs.get(repo_url, []))):
+                records = pkgs.get(repo_url, [])
+                for pkg in self._migrate_records(records, migrate_pkg, self.broken_packages):
                     pkg["source"] = updated_repo_url
                     pkg["homepage"] = pkg["homepage"] or pkg["details"] or updated_repo_url
                     self.packages[pkg["name"]] = pkg

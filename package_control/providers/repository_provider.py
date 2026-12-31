@@ -70,6 +70,19 @@ def keep_only(dic, allowed_keys):
     return dic
 
 
+def is_valid_release(release):
+    """
+    Check types of release keys, which are evaluated to select releases
+    """
+    return (
+        isinstance(release["sublime_text"], str)
+        and isinstance(release["platforms"], list)
+        and isinstance(release.get("python_versions", []), (list, str))
+        and isinstance(release.get("url", ""), str)
+        and isinstance(release.get("version", ""), str)
+    )
+
+
 def latest_release_date(releases):
     # assumes first release to be the latest one
     for release in releases:
@@ -179,9 +192,12 @@ class RepositoryProvider(BaseProvider):
         # Allow repositories to include other repositories, recursively
         repo_providers = []
         for include_url in reversed(content["includes"]):
-            repo_provider = RepositoryProvider(
-                update_url(resolve_url(self.url, include_url), False), self.settings
-            )
+            try:
+                url = update_url(resolve_url(self.url, include_url), False)
+            except Exception as exc:
+                self.failed_sources[str(include_url)] = exc
+                continue
+            repo_provider = RepositoryProvider(url, self.settings)
             if repo_provider:
                 repo_provider.included_urls = self.included_urls
                 repo_providers.append(repo_provider)
@@ -215,14 +231,49 @@ class RepositoryProvider(BaseProvider):
             migrate_lib = self._normalize_library
             migrate_pkg = self._normalize_package
 
-        for lib in filter(None, map(migrate_lib, libs)):
+        for lib in self._migrate_records(libs, migrate_lib, self.broken_libraries):
             lib["source"] = self.url
             self.libraries[lib["name"]] = lib
 
-        for pkg in filter(None, map(migrate_pkg, pkgs)):
+        for pkg in self._migrate_records(pkgs, migrate_pkg, self.broken_packages):
             pkg["source"] = self.url
             pkg["homepage"] = pkg["homepage"] or resolve_url(self.url, pkg["details"]) or self.url
             self.packages[pkg["name"]] = pkg
+
+    def _migrate_records(self, records, migrate, broken_records):
+        """
+        Migrate package or library records one by one, so an invalid one
+        doesn't affect the others.
+
+        :param records:
+            A list of records as found in the repository or channel.
+
+        :param migrate:
+            A function returning the migrated record or ``None``.
+
+        :param broken_records:
+            A dict to add invalid records to.
+
+        :returns:
+            A generator of migrated records.
+        """
+        if not isinstance(records, list):
+            id = "unknown-{}".format(len(broken_records))
+            broken_records[id] = ProviderException("Records are not a list!")
+            return
+
+        for record in records:
+            try:
+                migrated = migrate(record)
+            except Exception as exc:
+                name = record.get("name") if isinstance(record, dict) else None
+                if not isinstance(name, str):
+                    name = "unknown-{}".format(len(broken_records))
+                broken_records[name] = exc
+                continue
+
+            if migrated:
+                yield migrated
 
     def _migrate_library_from_v3(self, lib):
         """
@@ -237,7 +288,7 @@ class RepositoryProvider(BaseProvider):
         if "load_order" in lib:
             del lib["load_order"]
 
-        for release in lib["releases"]:
+        for release in lib.get("releases", []):
             release["python_versions"] = ["3.3"]
 
         return self._normalize_library(lib)
@@ -258,8 +309,8 @@ class RepositoryProvider(BaseProvider):
             self.broken_libraries["unknown-{}".format(id)] = exc
             return None
 
-        if any(c in lib["name"] for c in '/\\:*?"<>|'):
-            self.broken_libraries[lib["name"]] = InvalidPackageNameException(lib["name"])
+        if not isinstance(lib["name"], str) or any(c in lib["name"] for c in '/\\:*?"<>|'):
+            self.broken_libraries[str(lib["name"])] = InvalidPackageNameException(lib["name"])
             return None
 
         valid_releases = []
@@ -268,7 +319,7 @@ class RepositoryProvider(BaseProvider):
             if "url" in release and "version" in release:
                 release["url"] = resolve_url(self.url, release["url"])
                 keep_only(release, allowed_url_release_keys)
-                if "date" not in release:
+                if not isinstance(release.get("date"), str):
                     release["date"] = "1970-01-01 00:00:00"
 
             elif "base" in release:
@@ -288,7 +339,8 @@ class RepositoryProvider(BaseProvider):
             if "sublime_text" not in release:
                 release["sublime_text"] = "*"
 
-            valid_releases.append(release)
+            if is_valid_release(release):
+                valid_releases.append(release)
 
         if not valid_releases:
             exc = ProviderException("No valid release branch!")
@@ -417,8 +469,8 @@ class RepositoryProvider(BaseProvider):
                 # unable to resolve package name, skip it
                 return None
 
-        if any(c in pkg["name"] for c in '/\\:*?"<>|'):
-            self.broken_packages[pkg["name"]] = InvalidPackageNameException(pkg["name"])
+        if not isinstance(pkg["name"], str) or any(c in pkg["name"] for c in '/\\:*?"<>|'):
+            self.broken_packages[str(pkg["name"])] = InvalidPackageNameException(pkg["name"])
             return None
 
         valid_releases = []
@@ -427,7 +479,7 @@ class RepositoryProvider(BaseProvider):
             if "url" in release and "version" in release:
                 release["url"] = resolve_url(self.url, release["url"])
                 keep_only(release, allowed_url_release_keys)
-                if "date" not in release:
+                if not isinstance(release.get("date"), str):
                     release["date"] = "1970-01-01 00:00:00"
 
             elif "base" in release:
@@ -448,7 +500,8 @@ class RepositoryProvider(BaseProvider):
             if "sublime_text" not in release:
                 release["sublime_text"] = "*"
 
-            valid_releases.append(release)
+            if is_valid_release(release):
+                valid_releases.append(release)
 
         if not valid_releases:
             exc = ProviderException("No valid release branch!")
@@ -459,5 +512,10 @@ class RepositoryProvider(BaseProvider):
 
         if "last_modified" not in pkg:
             pkg["last_modified"] = latest_release_date(valid_releases)
+
+        previous_names = pkg.get("previous_names", [])
+        if not isinstance(previous_names, list):
+            previous_names = [previous_names]
+        pkg["previous_names"] = [name for name in previous_names if isinstance(name, str)]
 
         return normalize(pkg, package_template)

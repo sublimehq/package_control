@@ -1,7 +1,5 @@
 import threading
 
-from ..downloaders.downloader_exception import DownloaderException
-
 STATE_IDLE = 0
 STATE_FETCHING = 1
 STATE_FETCHED = 2
@@ -100,11 +98,11 @@ class BaseProvider:
         self.state = STATE_FETCHING
         try:
             self._fetch()
-        except DownloaderException as exc:
+        except Exception as exc:
+            # don't let a broken source affect others
             self.failed_sources[self.url] = exc
             self.state = STATE_FAILED
-        except BaseException as exc:
-            self.failed_sources[self.url] = exc
+        except BaseException:
             self.state = STATE_FAILED
             raise
         else:
