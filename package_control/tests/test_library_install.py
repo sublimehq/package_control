@@ -198,6 +198,14 @@ class InstallLibraryTests(LibraryTestCase):
         self.assertEqual({'foo', 'foo-2.0.0.dist-info'}, set(os.listdir(self.lib_dir)))
         self.assertEqual(['new.py'], os.listdir(os.path.join(self.lib_dir, 'foo')))
 
+    def test_semver_prerelease(self):
+        self.assertTrue(self.install({'all/foo.py': 'old'}, version='1.0.0-foo'))
+        self.assertTrue(self.install({'all/foo.py': 'old'}, version='1.0.0-foo'))
+        self.assertEqual([URL.format('1.0.0-foo')], self.requests)
+        self.assertTrue(self.install({'all/foo.py': 'new'}, version='1.0.0'))
+        self.assertEqual('1.0.0', self.installed_version())
+        self.assertEqual(b'new', read_files(self.lib_dir)['foo.py'])
+
     def test_upgrade_repairs_damaged_library(self):
         self.add_library('foo', '1.0.0', {'foo/modified.py': '', 'foo/missing.py': '', 'foo_missing.py': ''})
         add_files(self.lib_dir, {'foo/modified.py': 'modified', 'foo/unknown.py': ''})

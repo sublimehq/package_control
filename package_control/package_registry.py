@@ -5,7 +5,6 @@ from . import __version__, library
 from .console_write import console_write
 from .download_manager import update_url
 from .package_version import PackageVersion, version_sort
-from .pep440 import PEP440Version
 from .providers import channel_provider_for, repo_provider_for
 from .providers.provider_exception import ProviderException
 from .selectors import is_compatible_platform, is_compatible_python, is_compatible_version
@@ -394,6 +393,22 @@ class PackageRegistry:
         self.ensure_fetched()
         return set(self.packages.keys())
 
+    def _allow_prereleases(self, name):
+        """
+        :param name:
+            The name of a package or library
+
+        :return:
+            ``True``, if ``install_prereleases`` setting permits pre-releases of it
+        """
+
+        install_prereleases = self.settings.get("install_prereleases")
+        return (
+            install_prereleases is True
+            or isinstance(install_prereleases, list)
+            and name in install_prereleases
+        )
+
     def _compatible_library_releases(self, library_name, releases):
         """
         Determine newest release compatible with the current platform,
@@ -424,6 +439,8 @@ class PackageRegistry:
             else:
                 secure_releases.append(release)
 
+        allow_prereleases = self._allow_prereleases(library_name)
+
         compatible_releases = version_sort(
             (
                 release
@@ -432,7 +449,7 @@ class PackageRegistry:
                 and is_compatible_platform(release["platforms"])
                 and is_compatible_python(release["python_versions"])
                 and is_compatible_version(release["sublime_text"])
-                and PEP440Version(release["version"]).is_final
+                and (allow_prereleases or PackageVersion(release["version"]).is_final)
             ),
             reverse=True,
         )
@@ -455,12 +472,7 @@ class PackageRegistry:
             A list of release dicts sorted by version in decending order
         """
 
-        install_prereleases = self.settings.get("install_prereleases")
-        allow_prereleases = (
-            install_prereleases is True
-            or isinstance(install_prereleases, list)
-            and package_name in install_prereleases
-        )
+        allow_prereleases = self._allow_prereleases(package_name)
 
         compatible_releases = version_sort(
             (
