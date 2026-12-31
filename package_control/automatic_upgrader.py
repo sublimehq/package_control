@@ -14,6 +14,7 @@ from .package_manager import PackageManager
 from .package_tasks import PackageTaskRunner
 from .release_age import ReleaseAgePolicy
 from .settings import load_list_setting
+from .show_error import show_message
 from .update_notification import update_notification
 
 DISABLED = 'disabled'
@@ -110,11 +111,20 @@ class InstallUpdates(UpdateStrategy):
             manager.install_libraries(libraries=required_libraries - missing_libraries, fail_early=False)
 
             # run updater synchronously to delay any "You must restart ST" dialogues
-            return runner.upgrade_packages(
+            completed = runner.upgrade_packages(
                 ignore_packages=self.ignored_packages(runner),
                 unattended=True,
                 progress=progress
             )
+
+        # deferred packages stay disabled until restart, so the user needs to know
+        if runner.deferred_packages:
+            show_message(
+                'Sublime Text needs to be restarted to complete pending package operations on "%s".',
+                '", "'.join(sorted(runner.deferred_packages, key=lambda s: s.lower()))
+            )
+
+        return completed
 
 
 class NotifyUpdates(UpdateStrategy):
