@@ -16,7 +16,9 @@ PROXY_PASSWORD = 'PROXY-SECRET'
 
 
 def basic(username, password):
-    return 'Basic ' + base64.b64encode('{}:{}'.format(username, password).encode('utf-8')).decode('ascii')
+    # curl and wget send credentials in the encoding of the operating system
+    encoding = 'mbcs' if os.name == 'nt' else 'utf-8'
+    return 'Basic ' + base64.b64encode('{}:{}'.format(username, password).encode(encoding)).decode('ascii')
 
 
 class CliCredentialTestsMixin:

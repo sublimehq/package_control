@@ -45,6 +45,8 @@ class HttpsDowngradeTestsMixin:
     def test_downgrade(self):
         with self.assertRaises(DownloaderException):
             self.download(self.secure.url + '/downgrade')
+        # fails, if the download didn't get as far as the redirect
+        self.assertEqual(['/downgrade'], [path for path, _ in self.secure.requests])
         if not self.requests_target:
             self.assertEqual([], self.plain.requests)
 
@@ -59,6 +61,13 @@ class UrlLibHttpsDowngradeTests(HttpsDowngradeTestsMixin, SandboxTestCase):
 
 class CurlHttpsDowngradeTests(HttpsDowngradeTestsMixin, SandboxTestCase):
     downloader_class = downloaders.CurlDownloader
+
+    def setUp(self):
+        super().setUp()
+        # Windows' TLS library rejects certificates, whose revocation status is
+        # unknown, and the test CA doesn't publish revocation lists.
+        execute = self.downloader.execute
+        self.downloader.execute = lambda args, **kwargs: execute(args[:1] + ['--ssl-no-revoke'] + args[1:], **kwargs)
 
 
 class WgetHttpsDowngradeTests(HttpsDowngradeTestsMixin, SandboxTestCase):
