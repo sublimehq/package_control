@@ -97,7 +97,7 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
             # transfers, if less than 2 seconds are allowed.
             str(max(2, int(timeout))),
             '-sSL',
-            '--tlsv1',
+            '--tlsv1.2',
             # We have to capture the headers to check for rate limit info
             '--dump-header',
             self.tmp_file
@@ -273,6 +273,12 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
                             )
                         command.insert(1, '-4')
                         continue
+
+                elif e.returncode == 2 and '--tlsv1.2' in command:
+                    # curl older than 7.34 doesn't know the option
+                    command[command.index('--tlsv1.2')] = '--tlsv1'
+                    tries += 1
+                    continue
 
                 elif e.returncode == 6:
                     download_error = 'URL error host not found'

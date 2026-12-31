@@ -97,7 +97,7 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
             self.tmp_file,
             '-O',
             '-',
-            '--secure-protocol=TLSv1'
+            '--secure-protocol=TLSv1_2'
         ]
 
         user_agent = self.settings.get('user_agent')
@@ -195,7 +195,14 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
 
                 return result
 
-            except (NonCleanExitError):
+            except (NonCleanExitError) as e:
+
+                secure_option = '--secure-protocol=TLSv1_2'
+                if e.returncode == 2 and secure_option in command:
+                    # wget older than 1.16.1 doesn't know the value
+                    command[command.index(secure_option)] = '--secure-protocol=TLSv1'
+                    tries += 1
+                    continue
 
                 try:
                     general, headers = self.parse_output(False)
