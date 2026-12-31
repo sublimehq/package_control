@@ -1068,9 +1068,14 @@ class TLSSocket(object):
 
         while output_len < max_length:
             if do_read:
-                self._received_bytes += self._socket.recv(to_recv)
-                if len(self._received_bytes) == 0:
+                received = self._socket.recv(to_recv)
+                if not received:
+                    # Don't discard data, if the server closed the connection
+                    # right after sending it. The next call reports it.
+                    if output_len > 0:
+                        break
                     raise_disconnection()
+                self._received_bytes += received
 
             data_len = min(len(self._received_bytes), self._buffer_size)
             if data_len == 0:
