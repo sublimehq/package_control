@@ -1,0 +1,127 @@
+import socket
+import sys
+import threading
+
+from ..downloaders import DOWNLOADERS
+from ..downloaders.downloader_exception import DownloaderException
+from ._fakes import SandboxTestCase
+from ._servers import LoopbackServer
+from ._tls import server_context, trust_test_ca
+
+
+class ConnectProxy:
+
+    """
+    A proxy, which tunnels CONNECT requests
+
+    :param ssl_context:
+        An ``ssl.SSLContext`` to act as https proxy
+
+    :param inject:
+        Bytes to answer with, instead of tunneling to the server
+    """
+
+    def __init__(self, ssl_context=None, inject=None):
+        self.ssl_context = ssl_context
+        self.inject = inject
+        self.requests = []
+        self.tunneled = []
+        self.listener = socket.socket()
+        self.listener.bind(('127.0.0.1', 0))
+        self.listener.listen(5)
+        self.netloc = 'localhost:{}'.format(self.listener.getsockname()[1])
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def close(self):
+        self.listener.close()
+
+    def serve(self):
+        while True:
+            try:
+                client, _ = self.listener.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.handle, args=(client,), daemon=True).start()
+
+    def handle(self, client):
+        try:
+            client.settimeout(3)
+            if self.ssl_context:
+                client = self.ssl_context.wrap_socket(client, server_side=True)
+            head = b''
+            while not head.endswith(b'\r\n\r\n'):
+                head += client.recv(1) or b'\r\n\r\n'
+            request = head.decode('ascii').split('\r\n')[0]
+            self.requests.append(request)
+            client.sendall(b'HTTP/1.1 200 Connection established\r\n\r\n')
+            data = client.recv(65536)
+            self.tunneled.append(data)
+            if self.inject:
+                client.sendall(self.inject)
+                return
+            port = int(request.split()[1].split(':')[1])
+            server = socket.create_connection(('127.0.0.1', port), 3)
+            server.sendall(data)
+            thread = threading.Thread(target=self.pipe, args=(server, client), daemon=True)
+            thread.start()
+            self.pipe(client, server)
+        except OSError:
+            pass
+        finally:
+            client.close()
+
+    @staticmethod
+    def pipe(source, target):
+        try:
+            while True:
+                data = source.recv(65536)
+                if not data:
+                    break
+                target.sendall(data)
+            target.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+
+class OscryptoProxyTests(SandboxTestCase):
+
+    """
+    Connections to the server are encrypted, no matter whether a proxy is used
+    """
+
+    INJECTED = b'HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nINJECTED'
+
+    def setUp(self):
+        super().setUp()
+        # Only test, where oscrypto is used, or known to work, as it crashes some platforms
+        if not DOWNLOADERS['oscrypto'] and not (sys.platform == 'linux' and sys.version_info >= (3, 8)):
+            self.skipTest('oscrypto is not supported')
+        try:
+            from ..downloaders.oscrypto_downloader import OscryptoDownloader
+        except Exception as e:
+            self.skipTest(str(e))
+        self.downloader_class = OscryptoDownloader
+        trust_test_ca(self)
+        self.server = LoopbackServer(lambda path, headers: (200, {}, b'content'), server_context())
+        self.addCleanup(self.server.close)
+
+    def download(self, scheme, proxy):
+        self.addCleanup(proxy.close)
+        downloader = self.downloader_class({'https_proxy': '{}://{}'.format(scheme, proxy.netloc)})
+        self.addCleanup(downloader.close)
+        return downloader.download(self.server.url + '/a', '', 3, 2)
+
+    def test_tls_through_proxy(self):
+        proxy = ConnectProxy()
+        self.assertEqual(b'content', self.download('http', proxy))
+        self.assertEqual(['CONNECT localhost:{} HTTP/1.1'.format(self.server.server_port)], proxy.requests)
+        # a TLS handshake record
+        self.assertEqual(b'\x16', proxy.tunneled[0][:1])
+        self.assertEqual('/a', self.server.requests[0][0])
+
+    def test_unencrypted_responses_are_rejected(self):
+        for scheme, context in (('http', None), ('https', server_context())):
+            proxy = ConnectProxy(context, self.INJECTED)
+            with self.assertRaises(DownloaderException, msg=scheme):
+                self.download(scheme, proxy)
+            self.assertNotIn(b'GET', b''.join(proxy.tunneled))

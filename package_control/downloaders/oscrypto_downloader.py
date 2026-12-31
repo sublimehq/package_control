@@ -22,6 +22,34 @@ from .limiting_downloader import LimitingDownloader
 from .oscrypto_downloader_exception import OscryptoDownloaderException
 
 
+class ProxyConnection:
+
+    """
+    An unencrypted connection to a proxy, to set up a tunnel to the server
+
+    Provides the methods of ``tls.TLSSocket``, which are needed to do so.
+    """
+
+    def __init__(self, host, port, timeout):
+        self.socket = socket.create_connection((host, port), timeout)
+
+    def close(self):
+        self.socket.close()
+
+    def read_until(self, marker):
+        data = b''
+        # don't read beyond the marker, as following bytes belong to TLS
+        while not data.endswith(marker):
+            byte = self.socket.recv(1)
+            if not byte:
+                raise OscryptoDownloaderException('Connection closed by proxy')
+            data += byte
+        return data
+
+    def write(self, data):
+        self.socket.sendall(data)
+
+
 class OscryptoDownloader(DecodingDownloader, LimitingDownloader, CachingDownloader, BasicAuthDownloader):
 
     """
@@ -114,16 +142,11 @@ class OscryptoDownloader(DecodingDownloader, LimitingDownloader, CachingDownload
 
                 req_headers.update(self.build_auth_header(url))
 
-                request = 'GET '
                 url_info = urlparse(url)
-                if self.using_proxy:
-                    request += url + ' HTTP/1.1'
-                else:
-                    path = '/' if not url_info.path else url_info.path
-                    if url_info.query:
-                        path += '?' + url_info.query
-                    request += path + ' HTTP/1.1'
-                self.write_request(request, req_headers)
+                path = '/' if not url_info.path else url_info.path
+                if url_info.query:
+                    path += '?' + url_info.query
+                self.write_request('GET ' + path + ' HTTP/1.1', req_headers)
 
                 response = self.read_headers()
                 if not response:
@@ -304,10 +327,7 @@ class OscryptoDownloader(DecodingDownloader, LimitingDownloader, CachingDownload
         Make sure a valid tls.TLSSocket() is open to the server
         """
 
-        reused = self.setup_socket()
-        if not reused and self.using_proxy:
-            self.do_proxy_connect()
-        return reused
+        return self.setup_socket()
 
     def setup_socket(self):
         """
@@ -338,15 +358,11 @@ class OscryptoDownloader(DecodingDownloader, LimitingDownloader, CachingDownload
 
         if self.proxy_info and self.proxy_info[0]:
             proxy_url_info = urlparse(self.proxy_info[0])
-            proxy_hostname = proxy_url_info.hostname
-            proxy_port = proxy_url_info.port
-            if not proxy_port:
-                if proxy_url_info.scheme == 'http':
-                    raise OscryptoDownloaderException('Can not connect to a non-TLS proxy')
-                else:
-                    proxy_port = 443
-            host = proxy_hostname
-            port = proxy_port
+            if proxy_url_info.scheme != 'http':
+                # TLS can't be layered on top of the TLS connection to a https proxy
+                raise OscryptoDownloaderException('Only http:// proxies are supported')
+            host = proxy_url_info.hostname
+            port = proxy_url_info.port or 80
             self.using_proxy = True
         else:
             host = self.url_info[0]
@@ -363,7 +379,17 @@ class OscryptoDownloader(DecodingDownloader, LimitingDownloader, CachingDownload
                 ''',
                 (host, port, proxy_details, user_ca_bundle_path, self.url_info[0])
             )
-        self.socket = tls.TLSSocket(host, port, timeout=self.timeout, session=session)
+        if self.using_proxy:
+            try:
+                self.socket = ProxyConnection(host, port, self.timeout)
+                self.do_proxy_connect()
+                self.socket = tls.TLSSocket.wrap(self.socket.socket, self.url_info[0], session=session)
+            except BaseException:
+                # never send requests through a tunnel, which is not encrypted
+                self.close()
+                raise
+        else:
+            self.socket = tls.TLSSocket(host, port, timeout=self.timeout, session=session)
         if self.debug:
             console_write(
                 '  Successfully negotiated %s with cipher suite %s',
@@ -372,7 +398,7 @@ class OscryptoDownloader(DecodingDownloader, LimitingDownloader, CachingDownload
             )
             console_write(
                 '  Certificate validated for %s',
-                host,
+                self.url_info[0],
                 prefix=False
             )
             self.dump_certificate(self.socket.certificate)
@@ -611,10 +637,11 @@ class OscryptoDownloader(DecodingDownloader, LimitingDownloader, CachingDownload
             if isinstance(value, str) and value.lower() == 'close':
                 close = True
 
-        if close:
+        # a successful response turns the connection into a tunnel, which must be kept
+        if close and code != 200:
+            address = self.socket.socket.getpeername()[:2]
             self.socket.close()
-            self.socket = None
-            self.setup_socket()
+            self.socket = ProxyConnection(address[0], address[1], self.timeout)
 
         # According to RFC 7230, there must be no content in the
         # response to a CONNECT request, so we don't read anymore
