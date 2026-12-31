@@ -178,7 +178,7 @@ class PackageRegistry:
         for name, records in sorted(libraries.items()):
             # the source with the highest priority providing compatible releases wins
             for lib in reversed(records):
-                releases = self._compatible_library_releases(lib["releases"])
+                releases = self._compatible_library_releases(lib["name"], lib["releases"])
                 if releases:
                     lib["releases"] = releases
                     supported_libraries[name] = lib
@@ -394,12 +394,18 @@ class PackageRegistry:
         self.ensure_fetched()
         return set(self.packages.keys())
 
-    def _compatible_library_releases(self, releases):
+    def _compatible_library_releases(self, library_name, releases):
         """
         Determine newest release compatible with the current platform,
         python_version and version of Sublime Text
 
         Note: Currently, drops raw releases, which do not provide an "url".
+
+        Releases downloaded via plain HTTP are ignored, if they don't provide
+        a "sha256" hash to verify the download with.
+
+        :param library_name:
+            The name of the library
 
         :param releases:
             A list of release dicts
@@ -407,10 +413,21 @@ class PackageRegistry:
         :return:
             A list of release dicts sorted by version in decending order
         """
+        secure_releases = []
+        for release in releases:
+            url = release.get("url", "")
+            if url[:5].lower() == "http:" and not release.get("sha256"):
+                console_write(
+                    'Ignoring a release of library "%s", as "sha256" is required for insecure URL %s',
+                    (library_name, url)
+                )
+            else:
+                secure_releases.append(release)
+
         compatible_releases = version_sort(
             (
                 release
-                for release in releases
+                for release in secure_releases
                 if "url" in release
                 and is_compatible_platform(release["platforms"])
                 and is_compatible_python(release["python_versions"])
