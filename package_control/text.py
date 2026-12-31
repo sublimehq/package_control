@@ -2,6 +2,50 @@ import html
 import re
 from textwrap import dedent
 
+REDACTED = '[redacted]'
+
+
+def redact(string, settings=None):
+    """
+    Removes credentials from debug output
+
+    :param string:
+        The string to be written to the console
+
+    :param settings:
+        A dict of the various Package Control settings, whose passwords are
+        removed, no matter where they appear.
+
+    :return:
+        The string without credentials
+    """
+
+    if not isinstance(string, str):
+        return string
+
+    # values of HTTP headers, but keep the authentication scheme
+    string = re.sub(
+        r'(?i)((?:proxy-)?authorization[ \t]*:(?:[ \t]*(?:basic|bearer|digest|negotiate|ntlm|token))?)[ \t]*[^\r\n]+',
+        r'\1 ' + REDACTED,
+        string
+    )
+    # credentials within URLs
+    string = re.sub(r'://[^/?#\s]*@', '://{}@'.format(REDACTED), string)
+
+    if settings:
+        passwords = [settings.get('proxy_password')]
+        basic_auth = settings.get('http_basic_auth')
+        if isinstance(basic_auth, dict):
+            passwords.extend(
+                value[1] for value in basic_auth.values()
+                if isinstance(value, (list, tuple)) and len(value) == 2
+            )
+        for password in passwords:
+            if password and isinstance(password, str):
+                string = string.replace(password, REDACTED)
+
+    return string
+
 
 def format(string, params=None, strip=True, indent=None):
     """

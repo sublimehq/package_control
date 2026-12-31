@@ -13,6 +13,7 @@ from ..deps.asn1crypto import pem, x509
 from ..deps.asn1crypto.util import OrderedDict
 from ..deps.oscrypto import errors as oscrypto_errors  # noqa
 from ..deps.oscrypto import tls  # noqa
+from ..text import REDACTED, redact
 from .basic_auth_downloader import BasicAuthDownloader
 from .caching_downloader import CachingDownloader
 from .decoding_downloader import DecodingDownloader
@@ -287,7 +288,7 @@ class OscryptoDownloader(DecodingDownloader, LimitingDownloader, CachingDownload
                   proxy_username: %s
                   proxy_password: %s
                 ''',
-                (http_proxy, https_proxy, proxy_username, proxy_password)
+                (redact(http_proxy), redact(https_proxy), proxy_username, proxy_password and REDACTED)
             )
 
         self.timeout = timeout
@@ -396,7 +397,7 @@ class OscryptoDownloader(DecodingDownloader, LimitingDownloader, CachingDownload
                 Oscrypto Debug Write
                   %s
                 ''',
-                '\n  '.join(lines)
+                redact('\n  '.join(lines), self.settings)
             )
 
         lines.extend(['', ''])
