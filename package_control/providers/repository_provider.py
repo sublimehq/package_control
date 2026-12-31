@@ -553,6 +553,9 @@ class RepositoryProvider(BaseProvider):
         pkg["releases"] = valid_releases
         migrate_authors(pkg)
 
+        if isinstance(pkg.get("readme"), str):
+            pkg["readme"] = update_url(resolve_url(self.url, pkg["readme"]), False)
+
         if "last_modified" not in pkg:
             pkg["last_modified"] = latest_release_date(valid_releases)
 
