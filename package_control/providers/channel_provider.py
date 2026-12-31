@@ -1,4 +1,5 @@
 import json
+from concurrent import futures
 
 from ..download_manager import http_get, resolve_url, update_url
 from .bitbucket_provider import BitBucketProvider
@@ -7,6 +8,30 @@ from .gitlab_provider import GitLabProvider
 from .provider_exception import InvalidChannelFileException, ProviderException
 from .repository_provider import RepositoryProvider
 from .schema_version import SchemaVersion
+
+MAX_THREADS = 10
+
+
+def fetch_all(providers):
+    """
+    Fetch the data of multiple providers concurrently
+
+    Providers finish in arbitrary order, so their records are to be merged after
+    all of them are fetched.
+
+    :param providers:
+        An iterable of ``BaseProvider`` instances
+    """
+
+    providers = list(providers)
+    if len(providers) < 2:
+        for provider in providers:
+            provider.fetch()
+        return
+
+    with futures.ThreadPoolExecutor(max_workers=min(MAX_THREADS, len(providers))) as executor:
+        # consume the results to re-raise exceptions of worker threads
+        list(executor.map(lambda provider: provider.fetch(), providers))
 
 
 def channel_provider_for(url, settings):
@@ -142,9 +167,7 @@ class ChannelProvider(RepositoryProvider):
                         "{} is not a supported repository.".format(repo_url)
                     )
 
-        # todo: run in parallel
-        for repo_provider in repo_providers.values():
-            repo_provider.fetch()
+        fetch_all(repo_providers.values())
 
         # Merge in strict order. Cached records take priority over those of
         # repositories, which are listed by this channel, so add them last.

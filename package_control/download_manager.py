@@ -492,13 +492,16 @@ class DownloadManager:
         except (RateLimitException) as e:
             # rate limits are normally reset after an hour
             # store rate limited domain for this time to avoid further requests
-            rate_limited_domains.append(hostname)
-            set_cache('rate_limited_domains', rate_limited_domains, 3610)
+            with _lock:
+                # concurrent requests to the domain may have recorded it already
+                rate_limited_domains = get_cache('rate_limited_domains', [])
+                if hostname not in rate_limited_domains:
+                    set_cache('rate_limited_domains', rate_limited_domains + [hostname], 3610)
 
-            console_write(
-                '''
-                %s Skipping all further download requests for this domain.
-                ''',
-                str(e)
-            )
+                    console_write(
+                        '''
+                        %s Skipping all further download requests for this domain.
+                        ''',
+                        str(e)
+                    )
             raise

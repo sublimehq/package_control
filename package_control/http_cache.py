@@ -1,7 +1,11 @@
 import os
 import time
+from threading import Lock
 
 from . import sys_path
+
+_lock = Lock()
+"""Prevent concurrent downloads of an URL from reading partially written entries"""
 
 
 class HttpCache:
@@ -92,7 +96,7 @@ class HttpCache:
             # NOTE: try to rely on OS updating access time (`os.stat(path).st_atime`)
             # os.utime(cache_file)
 
-            with open(cache_file, 'rb') as fobj:
+            with _lock, open(cache_file, 'rb') as fobj:
                 return fobj.read()
 
         except FileNotFoundError:
@@ -127,5 +131,5 @@ class HttpCache:
         """
 
         cache_file = os.path.join(self.base_path, key)
-        with open(cache_file, 'wb') as f:
+        with _lock, open(cache_file, 'wb') as f:
             f.write(content)

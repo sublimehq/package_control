@@ -14,13 +14,14 @@ from unittest import mock
 
 import sublime
 
-from .. import package_disabler, package_manager, sys_path
+from .. import package_disabler, package_manager, package_registry, sys_path
 from ..downloaders.downloader_exception import DownloaderException
 from ..operation_lock import OperationLock
 from ..package_manager import PackageManager
 from ..settings import pc_settings_filename, preferences_filename
 from ..sys_path import python_versions
 from ..package_tasks import PackageTaskRunner
+from ..providers import channel_provider
 
 OLD = '2000-01-01 00:00:00'
 FRESH = '2999-01-01 00:00:00'
@@ -46,6 +47,15 @@ def patch_in_this_thread(target, name, replacement):
         return func(*args, **kwargs)
 
     return mock.patch.object(target, name, dispatch)
+
+
+def fetch_one_by_one(providers):
+    """
+    Replaces concurrent fetching, as worker threads are not redirected to fakes
+    """
+
+    for provider in providers:
+        provider.fetch()
 
 
 def release(version, date):
@@ -286,6 +296,8 @@ class SandboxTestCase(unittest.TestCase):
         self.downloads = {}
         self.requests = []
         self.patch(package_manager, 'http_get', self.http_get)
+        for module in (package_registry, channel_provider):
+            self.patch(module, 'fetch_all', fetch_one_by_one)
 
         self.events = []
         self.patch(package_disabler.events, 'add', lambda *event: self.events.append(event))
