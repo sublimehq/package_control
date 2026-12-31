@@ -235,7 +235,9 @@ class RepositoryProvider(BaseProvider):
             lib["source"] = self.url
             self.add_library(lib)
 
+        name_map = self.settings.get("package_name_map", {})
         for pkg in self._migrate_records(pkgs, migrate_pkg, self.broken_packages):
+            pkg["name"] = name_map.get(pkg["name"], pkg["name"])
             pkg["source"] = self.url
             pkg["homepage"] = pkg["homepage"] or resolve_url(self.url, pkg["details"]) or self.url
             self.add_package(pkg)
