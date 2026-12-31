@@ -58,6 +58,7 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
 
     # HttpOpenRequest constants
     INTERNET_FLAG_KEEP_CONNECTION = 0x00400000
+    INTERNET_FLAG_NO_AUTO_REDIRECT = 0x00200000
     INTERNET_FLAG_RELOAD = 0x80000000
     INTERNET_FLAG_NO_CACHE_WRITE = 0x04000000
     INTERNET_FLAG_PRAGMA_NOCACHE = 0x00000100
@@ -213,7 +214,7 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
         self.use_count = 0
         self.was_offline = None
 
-    def download(self, url, error_message, timeout, tries):
+    def download(self, url, error_message, timeout, tries, redirects=10):
         """
         Downloads a URL and returns the contents
 
@@ -230,6 +231,9 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
         :param tries:
             The int number of times to try and download the URL in the case of
             a timeout or HTTP 503 error
+
+        :param redirects:
+            The number of redirects to follow, if credentials are sent
 
         :raises:
             RateLimitException: when a rate limit is hit
@@ -405,6 +409,7 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
                 )
 
         error_string = None
+        location = None
         while tries > 0:
             tries -= 1
             try:
@@ -419,6 +424,9 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
                 # Use SSL
                 if self.scheme == 'https':
                     http_flags |= self.INTERNET_FLAG_SECURE
+                # WinINet would forward the credentials to any redirect target
+                if 'Authorization' in request_headers:
+                    http_flags |= self.INTERNET_FLAG_NO_AUTO_REDIRECT
 
                 http_connection = wininet.HttpOpenRequestW(
                     self.tcp_connection,
@@ -630,6 +638,11 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
                 general, headers = self.parse_headers(headers)
                 self.handle_rate_limit(headers, url)
 
+                if 'Authorization' in request_headers and general['status'] in (301, 302, 303, 307, 308):
+                    if headers.get('location'):
+                        location = self.resolve_redirect(url, headers['location'], redirects)
+                        break
+
                 if general['status'] == 503 and tries != 0:
                     # GitHub and BitBucket seem to rate limit via 503
                     if tries and self.debug:
@@ -686,6 +699,9 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
                     wininet.InternetCloseHandle(http_connection)
 
             break
+
+        if location:
+            return self.download(location, error_message, timeout, tries + 1, redirects - 1)
 
         raise DownloaderException(error_string)
 

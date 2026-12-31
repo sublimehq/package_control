@@ -16,6 +16,7 @@ from .. import text
 from ..ca_certs import get_ca_bundle_path, get_user_ca_bundle_path
 from ..console_write import console_write
 from ..http.debuggable_http_handler import DebuggableHTTPHandler
+from ..http.safe_redirect_handler import SafeRedirectHandler
 from ..http.validating_https_handler import ValidatingHTTPSHandler
 from .basic_auth_downloader import BasicAuthDownloader
 from .caching_downloader import CachingDownloader
@@ -271,7 +272,8 @@ class UrlLibDownloader(DecodingDownloader, LimitingDownloader, CachingDownloader
             handlers = [
                 proxy_handler,
                 ProxyBasicAuthHandler(password_manager),
-                ProxyDigestAuthHandler(password_manager)
+                ProxyDigestAuthHandler(password_manager),
+                SafeRedirectHandler(self.build_auth_header)
             ]
 
             debug = self.settings.get('debug')

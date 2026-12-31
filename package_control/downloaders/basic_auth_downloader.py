@@ -1,5 +1,8 @@
 import base64
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
+
+from ..console_write import console_write
+from .downloader_exception import DownloaderException
 
 
 class BasicAuthDownloader:
@@ -47,6 +50,9 @@ class BasicAuthDownloader:
         """
         Returns a tuple of (username, password) for use in HTTP basic auth
 
+        Credentials are only returned for unencrypted http URLs, if they are
+        configured for ``http://domain`` rather than just ``domain``.
+
         :param url:
             A unicode string of the URL being downloaded
 
@@ -55,11 +61,55 @@ class BasicAuthDownloader:
             as unicode strings
         """
 
-        domain_name = urlparse(url).netloc
+        url_info = urlparse(url)
+        domain_name = url_info.netloc
 
         auth_settings = self.settings.get('http_basic_auth')
         if auth_settings and isinstance(auth_settings, dict):
+            if url_info.scheme != 'https':
+                key = 'http://' + domain_name
+                if domain_name in auth_settings and key not in auth_settings:
+                    console_write(
+                        '''
+                        Not sending credentials for "%s" over an unencrypted connection.
+                        Add "%s" to the "http_basic_auth" setting to send them anyway.
+                        ''',
+                        (domain_name, key)
+                    )
+                domain_name = key
+
             params = auth_settings.get(domain_name)
             if params and isinstance(params, (list, tuple)) and len(params) == 2:
                 return (params[0], params[1])
         return (None, None)
+
+    def resolve_redirect(self, url, location, redirects):
+        """
+        Used by downloaders, which need to follow redirects themselves to
+        avoid credentials being forwarded to the redirect target
+
+        :param url:
+            The URL which responded with a redirect
+
+        :param location:
+            The value of the ``Location`` header of the response
+
+        :param redirects:
+            The number of redirects still allowed to follow
+
+        :raises:
+            DownloaderException: if the redirect must not be followed
+
+        :return:
+            The absolute URL to download
+        """
+
+        if redirects <= 0:
+            raise DownloaderException('Too many redirects downloading %s.' % url)
+
+        target = urljoin(url, location)
+        allowed_schemes = ('https',) if urlparse(url).scheme == 'https' else ('http', 'https')
+        if urlparse(target).scheme not in allowed_schemes:
+            raise DownloaderException('Refusing redirect from %s to %s.' % (url, target))
+
+        return target

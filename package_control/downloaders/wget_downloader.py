@@ -41,7 +41,7 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
 
         pass
 
-    def download(self, url, error_message, timeout, tries):
+    def download(self, url, error_message, timeout, tries, redirects=10):
         """
         Downloads a URL and returns the contents
 
@@ -58,6 +58,9 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
         :param tries:
             The int number of times to try and download the URL in the case of
             a timeout or HTTP 503 error
+
+        :param redirects:
+            The number of redirects to follow, if credentials are sent
 
         :raises:
             RateLimitException: when a rate limit is hit
@@ -99,6 +102,8 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
         username, password = self.get_username_password(url)
         if username and password:
             command.extend(['--user=%s' % username, '--password=%s' % password])
+            # wget would send the credentials to any redirect target asking for them
+            command.append('--max-redirect=0')
 
         for name, value in request_headers.items():
             command.extend(['--header', "%s: %s" % (name, value)])
@@ -165,6 +170,11 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
 
                     if general['status'] == 304:
                         return self.cache_result('get', url, general['status'], headers, None)
+
+                    location = headers.get('location')
+                    if username and password and location and general['status'] in (301, 302, 303, 307, 308):
+                        location = self.resolve_redirect(url, location, redirects)
+                        return self.download(location, error_message, timeout, tries + 1, redirects - 1)
 
                     if general['status'] == 503 and tries != 0:
                         # GitHub and BitBucket seem to rate limit via 503
