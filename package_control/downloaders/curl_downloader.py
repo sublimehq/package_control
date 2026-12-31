@@ -174,7 +174,8 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
         if https_proxy:
             os.putenv('HTTPS_PROXY', https_proxy)
 
-        command.append(url)
+        # the URL must never be treated as an option
+        command.extend(['--', url])
 
         error_string = None
         while tries > 0:

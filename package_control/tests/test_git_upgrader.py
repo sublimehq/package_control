@@ -7,6 +7,7 @@ from unittest import mock
 
 from .. import cmd
 from ..clear_directory import delete_directory
+from ..upgraders import git_upgrader
 from ..upgraders.git_upgrader import GitUpgrader
 
 
@@ -60,6 +61,19 @@ class GitUpgraderIncomingTests(unittest.TestCase):
         self.commit(self.clone)
         self.commit(self.upstream)
         self.assertIs(True, self.upgrader.incoming())
+
+    def test_remote_is_not_treated_as_option(self):
+        self.commit(self.upstream)
+        marker = os.path.join(self.dir, "executed")
+        option = "--upload-pack=touch '{}';".format(marker.replace(os.sep, "/"))
+        for key, value in (("remote", option), ("merge", "refs/heads/" + option)):
+            self.git(self.clone, "config", "branch.feature." + key, value)
+            # the remaining argument is taken as the name of the remote
+            for function in (self.upgrader.incoming, self.upgrader.run):
+                with mock.patch.object(git_upgrader, "console_write", create=True):
+                    self.assertIs(False, function())
+                self.assertFalse(os.path.exists(marker), key)
+            self.git(self.clone, "config", "branch.feature.remote", "origin")
 
     def test_deleted_upstream_branch_is_no_error(self):
         self.git(self.upstream, "checkout", "--detach")
