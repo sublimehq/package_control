@@ -7,6 +7,7 @@ import tempfile
 from ..ca_certs import get_ca_bundle_path
 from ..console_write import console_write
 from ..sys_path import shortpath
+from ..text import REDACTED, redact
 from .basic_auth_downloader import BasicAuthDownloader
 from .caching_downloader import CachingDownloader
 from .cli_downloader import CliDownloader
@@ -154,7 +155,7 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
                   proxy_username: %s
                   proxy_password: %s
                 ''',
-                (http_proxy, https_proxy, proxy_username, proxy_password)
+                (redact(http_proxy), redact(https_proxy), proxy_username, proxy_password and REDACTED)
             )
 
         command.append(url)
@@ -361,7 +362,7 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
                     else:
                         header_lines.append(line)
 
-                console_write('  %s', line, prefix=False)
+                console_write('  %s', redact(line, self.settings), prefix=False)
                 last_section = section
 
         else:

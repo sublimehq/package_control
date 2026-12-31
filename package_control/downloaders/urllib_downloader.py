@@ -18,6 +18,7 @@ from ..console_write import console_write
 from ..http.debuggable_http_handler import DebuggableHTTPHandler
 from ..http.safe_redirect_handler import SafeRedirectHandler
 from ..http.validating_https_handler import ValidatingHTTPSHandler
+from ..text import REDACTED, redact
 from .basic_auth_downloader import BasicAuthDownloader
 from .caching_downloader import CachingDownloader
 from .decoding_downloader import DecodingDownloader
@@ -287,7 +288,7 @@ class UrlLibDownloader(DecodingDownloader, LimitingDownloader, CachingDownloader
                       proxy_username: %s
                       proxy_password: %s
                     ''',
-                    (http_proxy, https_proxy, proxy_username, proxy_password)
+                    (redact(http_proxy), redact(https_proxy), proxy_username, proxy_password and REDACTED)
                 )
 
             secure_url_match = re.match(r'^https://([^/#?]+)', url)

@@ -2,6 +2,7 @@ import socket
 from http.client import HTTPConnection
 
 from ..console_write import console_write
+from ..text import redact
 from .debuggable_http_response import DebuggableHTTPResponse
 
 
@@ -45,7 +46,7 @@ class DebuggableHTTPConnection(HTTPConnection):
         HTTPConnection.send(self, string)
         if reset_debug or self.debuglevel == -1:
             if len(string.strip()) > 0:
-                unicode_string = string.strip().decode('iso-8859-1')
+                unicode_string = redact(string.strip().decode('iso-8859-1'))
                 indented_headers = '\n  '.join(unicode_string.splitlines())
                 console_write(
                     '''

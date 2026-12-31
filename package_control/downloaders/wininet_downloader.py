@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 
 from .. import text
 from ..console_write import console_write
+from ..text import REDACTED, redact
 from .basic_auth_downloader import BasicAuthDownloader
 from .caching_downloader import CachingDownloader
 from .decoding_downloader import DecodingDownloader
@@ -481,10 +482,10 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
                           proxy password: %s
                         ''',
                         (
-                            self.proxy,
+                            redact(self.proxy),
                             self.proxy_bypass,
                             self.proxy_username,
-                            self.proxy_password
+                            self.proxy_password and REDACTED
                         )
                     )
 
@@ -556,7 +557,7 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
                     other_headers = []
                     for header, value in request_headers.items():
                         other_headers.append('%s: %s' % (header, value))
-                    indented_headers = '\n  '.join(other_headers)
+                    indented_headers = redact('\n  '.join(other_headers), self.settings)
 
                     console_write(
                         '''

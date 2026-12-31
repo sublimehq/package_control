@@ -6,6 +6,7 @@ import tempfile
 from ..ca_certs import get_ca_bundle_path
 from ..console_write import console_write
 from ..sys_path import shortpath
+from ..text import REDACTED, redact
 from .basic_auth_downloader import BasicAuthDownloader
 from .caching_downloader import CachingDownloader
 from .cli_downloader import CliDownloader
@@ -142,7 +143,7 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
                   proxy_username: %s
                   proxy_password: %s
                 ''',
-                (http_proxy, https_proxy, proxy_username, proxy_password)
+                (redact(http_proxy), redact(https_proxy), proxy_username, proxy_password and REDACTED)
             )
 
         if http_proxy or https_proxy:
@@ -297,7 +298,7 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
 
         for section in sections:
             type = section['type']
-            indented_contents = section['contents'].replace("\n", "\n  ")
+            indented_contents = redact(section['contents'], self.settings).replace("\n", "\n  ")
             console_write(
                 '''
                 Curl HTTP Debug %s

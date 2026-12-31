@@ -3,6 +3,7 @@ import subprocess
 
 from ..cmd import create_cmd
 from ..console_write import console_write
+from ..text import redact
 from .binary_not_found_error import BinaryNotFoundError
 from .non_clean_exit_error import NonCleanExitError
 
@@ -88,7 +89,7 @@ class CliDownloader:
                 '''
                 Trying to execute command %s
                 ''',
-                create_cmd(args)
+                create_cmd([redact(arg, self.settings) for arg in args])
             )
 
         startupinfo = None
