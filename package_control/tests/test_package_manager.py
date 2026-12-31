@@ -807,6 +807,21 @@ class PackageInformationTests(SandboxTestCase):
         self.add_packed('a', {})
         self.assertTrue(manager.is_compatible('a'))
 
+    def test_badly_typed_metadata(self):
+        manager = self.manager()
+        for key in (
+            'dependencies', 'description', 'install_time', 'libraries', 'platforms',
+            'sublime_text', 'upgrade_time', 'url', 'version',
+        ):
+            self.add_packed('a', {'package-metadata.json': json.dumps({
+                'sublime_text': '*', 'platforms': ['*'], key: {'a': 1},
+            })})
+            metadata = manager.get_metadata('a')
+            self.assertNotIsInstance(metadata.get(key), dict, key)
+            self.assertEqual(set(), manager.get_libraries('a'))
+            # it must not be removed as incompatible package
+            self.assertTrue(manager.is_compatible('a'), key)
+
     def test_is_vcs_package(self):
         self.add_unpacked('git', {'.git/config': ''})
         # worktrees and sub-modules
@@ -843,6 +858,18 @@ class RequiredLibrariesTests(SandboxTestCase):
             self.add_packed('a', {'package-metadata.json': metadata, 'dependencies.json': '{'})
             self.assertEqual(self.libraries('foo'), manager.get_libraries('a'))
         self.assertEqual(set(), manager.get_libraries('unknown'))
+
+    def test_badly_typed_dependencies(self):
+        manager = self.manager()
+        for dependencies in ([], 'foo', {'*': []}, {'*': {'*': 'foo'}}, {'*': {'*': 5}}):
+            self.add_packed('a', {'dependencies.json': json.dumps(dependencies)})
+            self.assertEqual(set(), manager.get_libraries('a'), dependencies)
+
+        self.add_packed('a', {'dependencies.json': '{"*": {"*": [1, "foo", ["bar"], null]}}'})
+        self.assertEqual(self.libraries('foo'), manager.get_libraries('a'))
+        for libraries in ([1, 'foo', {}], ['foo']):
+            self.add_packed('a', {'package-metadata.json': json.dumps({'libraries': libraries})})
+            self.assertEqual(self.libraries('foo'), manager.find_required_libraries())
 
     def test_all_packages_are_considered(self):
         self.add_packed('packed', {'dependencies.json': '{"*": {"*": ["foo"]}}'})

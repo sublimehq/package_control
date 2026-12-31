@@ -25,6 +25,17 @@ STATE_FETCHED = 2
 STATE_FAILED = 3
 
 
+def _is_well_typed(release):
+    """
+    Badly typed values must be dropped, as they'd abort processing of all sources
+    """
+
+    return (
+        all(isinstance(release.get(key, ""), str) for key in ("sublime_text", "url", "version"))
+        and isinstance(release.get("python_versions", []), (list, str))
+    )
+
+
 class PackageRegistry:
     """
     A collection of packages and libraries
@@ -522,6 +533,7 @@ class PackageRegistry:
                 release
                 for release in secure_releases
                 if "url" in release
+                and _is_well_typed(release)
                 and is_compatible_platform(release["platforms"])
                 and is_compatible_python(release["python_versions"])
                 and is_compatible_version(release["sublime_text"])
@@ -555,6 +567,7 @@ class PackageRegistry:
                 release
                 for release in releases
                 if "url" in release
+                and _is_well_typed(release)
                 and is_compatible_platform(release["platforms"])
                 and is_compatible_version(release["sublime_text"])
                 and (allow_prereleases or PackageVersion(release["version"]).is_final)
