@@ -540,7 +540,8 @@ class PackageRegistry:
             A list of release dicts
 
         :return:
-            A list of release dicts sorted by version in decending order
+            A list of release dicts sorted by version in decending order, with
+            platform specific releases preceding generic ones of the same version
         """
         secure_releases = []
         for release in releases:
@@ -566,6 +567,7 @@ class PackageRegistry:
                 and is_compatible_version(release["sublime_text"])
                 and (allow_prereleases or PackageVersion(release["version"]).is_final)
             ),
+            "platforms",
             reverse=True,
         )
         return compatible_releases
@@ -584,7 +586,8 @@ class PackageRegistry:
             A list of release dicts
 
         :return:
-            A list of release dicts sorted by version in decending order
+            A list of release dicts sorted by version in decending order, with
+            platform specific releases preceding generic ones of the same version
         """
 
         allow_prereleases = self._allow_prereleases(package_name)
@@ -599,6 +602,7 @@ class PackageRegistry:
                 and is_compatible_version(release["sublime_text"])
                 and (allow_prereleases or PackageVersion(release["version"]).is_final)
             ),
+            "platforms",
             reverse=True,
         )
         return compatible_releases
