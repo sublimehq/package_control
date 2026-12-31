@@ -149,6 +149,26 @@ class InstallPackedPackageTests(InstallTestCase):
         files = set(self.read_packed('a')) - {'.python-version'}
         self.assertEqual({'package-metadata.json', 'sub/__init__.py'}, files)
 
+    def test_vcs_directories_are_skipped(self):
+        vcs_files = (
+            '.git/config', '.git/HEAD', '.GIT/hooks/pre-commit', 'sub/.Git', '.hg/hgrc', 'sub/.HG/hgrc',
+            # Windows ignores trailing dots and spaces
+            '.git./config', '.hg /hgrc',
+        )
+        other_files = {'.gitignore', '.github/a.yml', '.hgtags', 'git/a.py', 'a.git/b'}
+        for marker in ('.no-sublime-package', 'plugin.py'):
+            for prefix in ('', 'repo/'):
+                files = dict.fromkeys(other_files.union(vcs_files), '')
+                files[marker] = ''
+                self.assertIs(True, self.install({prefix + name: files[name] for name in files}))
+                installed = self.read_packed('a') if marker == 'plugin.py' else self.read_unpacked('a')
+                self.assertEqual(
+                    other_files | {marker},
+                    set(installed) - {'.python-version', 'package-metadata.json'},
+                    (marker, prefix)
+                )
+                self.assertFalse(self.manager().is_vcs_package('a'))
+
     def test_upgrade(self):
         self.add_packed('a', {
             'old.py': '',

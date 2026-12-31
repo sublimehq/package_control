@@ -443,6 +443,21 @@ class DistInfoDir:
                 entries.append(ri)
             return entries
 
+    def remove_from_record(self, is_excluded):
+        """
+        Drop entries from the .dist-info/RECORD file
+
+        :param is_excluded:
+            A function returning ``True`` for relative paths to drop
+        """
+
+        record = self.abs_path("RECORD")
+        with open(record, "r", encoding="utf-8") as fobj:
+            items = [item for item in fobj if not is_excluded(item.split(",")[0].strip().replace("\\", "/"))]
+
+        with open(record, "w", encoding="utf-8", newline="\n") as fobj:
+            fobj.writelines(items)
+
     def top_level_paths(self):
         """
         Returns a list of top-level relative paths
