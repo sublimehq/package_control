@@ -121,6 +121,7 @@ class PackageRegistry:
         found_default = False
 
         for url in reversed(self.settings.get("channels", [])):
+            url = url.strip()
             if url in OLD_DEFAULT_CHANNELS:
                 if found_default:
                     continue
@@ -136,6 +137,7 @@ class PackageRegistry:
                 )
 
         for url in reversed(self.settings.get("repositories", [])):
+            url = url.strip()
             provider = repo_provider_for(update_url(url, False), self.settings)
             if provider:
                 providers.append(provider)
