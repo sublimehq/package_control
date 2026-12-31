@@ -2169,7 +2169,10 @@ class PackageManager:
             if message_path and isinstance(message_path, str):
                 # names must match exactly within archives
                 message_path = posixpath.normpath(message_path.replace('\\', '/'))
-                message = read_package_file(package_name, message_path, binary=True)
+                # must not refer to files outside of the package, by being absolute,
+                # beginning with a drive letter or a parent directory
+                if not re.match(r'/|[a-zA-Z]:|\.\.(/|$)', message_path):
+                    message = read_package_file(package_name, message_path, binary=True)
             if message is False:
                 raise FileNotFoundError(message_path)
             message = message.decode('utf-8', errors='replace').replace('\r\n', '\n').replace('\r', '\n')

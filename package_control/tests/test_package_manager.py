@@ -974,6 +974,21 @@ class MessagesTests(InstallTestCase):
             self.assertEqual([], self.messages(**{'messages.json': content}))
         self.assertEqual([], self.messages(old_version='1.0.0', **{'messages.json': '{"2.0.0": null}'}))
 
+    def test_files_outside_of_package_are_not_displayed(self):
+        add_files(self.data_dir, {'secret.txt': 'secret'})
+        for path in (
+            os.path.join(self.data_dir, 'secret.txt'),
+            '../../secret.txt',
+            '..\\..\\secret.txt',
+            './messages/../../../secret.txt',
+        ):
+            content = json.dumps({'install': path, '2.0.0': path})
+            for old_version in (None, '1.0.0'):
+                messages = self.messages(old_version=old_version, **{
+                    'messages.json': content, 'messages/a.txt': '',
+                })
+                self.assertEqual([], messages, path)
+
     def test_format(self):
         for path in ('messages/a.txt', './messages/a.txt', 'messages\\\\a.txt'):
             self.assertEqual([['', '  a', '  ', '  b\ufffd', '']], self.messages(**{
