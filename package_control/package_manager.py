@@ -1375,6 +1375,8 @@ class PackageManager:
         ignored_files = [
             common_folder + "__init__.py",
             common_folder + "__main__.py",
+            # must not override the metadata created above
+            common_folder + "package-metadata.json",
         ]
 
         # If we determined it should be unpacked, we extract directly
