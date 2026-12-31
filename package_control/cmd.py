@@ -220,13 +220,13 @@ class Cli:
         """
 
         # Use the cached path
-        if self.cli_name in Cli.binary_paths:
-            return Cli.binary_paths[self.cli_name]
+        if name in Cli.binary_paths:
+            return Cli.binary_paths[name]
 
         check_binaries = []
 
-        # Use the settings first
-        if self.binary_locations:
+        # Use the settings first, they don't apply to helpers such as TortoisePlink
+        if self.binary_locations and os.path.splitext(name)[0] == self.cli_name:
             if not isinstance(self.binary_locations, list):
                 self.binary_locations = [self.binary_locations]
             check_binaries.extend(self.binary_locations)
@@ -260,7 +260,7 @@ class Cli:
                 '''
                 Looking for %s at: "%s"
                 ''',
-                (self.cli_name, '", "'.join(check_binaries))
+                (name, '", "'.join(check_binaries))
             )
 
         for path in check_binaries:
@@ -270,9 +270,9 @@ class Cli:
                         '''
                         Found %s at "%s"
                         ''',
-                        (self.cli_name, path)
+                        (name, path)
                     )
-                Cli.binary_paths[self.cli_name] = path
+                Cli.binary_paths[name] = path
                 return path
 
         if self.debug:
@@ -280,6 +280,6 @@ class Cli:
                 '''
                 Could not find %s on your machine
                 ''',
-                self.cli_name
+                name
             )
         return None
