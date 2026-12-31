@@ -63,6 +63,16 @@ def normalize(dic, template):
     return {key: value if dic.get(key) is None else dic[key] for key, value in template.items()}
 
 
+def migrate_authors(record):
+    """
+    Inplace rename "authors" to "author"
+
+    packagecontrol.io provides "authors" in cached records of its channel.
+    """
+    if "authors" in record:
+        record["author"] = record.pop("authors")
+
+
 def keep_only(dic, allowed_keys):
     for k in tuple(dic.keys()):
         if k not in allowed_keys:
@@ -372,6 +382,7 @@ class RepositoryProvider(BaseProvider):
             return None
 
         lib["releases"] = valid_releases
+        migrate_authors(lib)
 
         if "last_modified" not in lib:
             lib["last_modified"] = latest_release_date(valid_releases)
@@ -539,6 +550,7 @@ class RepositoryProvider(BaseProvider):
             return None
 
         pkg["releases"] = valid_releases
+        migrate_authors(pkg)
 
         if "last_modified" not in pkg:
             pkg["last_modified"] = latest_release_date(valid_releases)
