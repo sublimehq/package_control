@@ -655,7 +655,9 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
                         )
                     continue
 
-                if 'content-length' in headers and len(result) != int(headers['content-length']):
+                # a 304 response has no body, but may still send the content's length
+                if general['status'] != 304 and 'content-length' in headers \
+                        and len(result) != int(headers['content-length']):
                     if self.debug:
                         console_write(
                             '''
