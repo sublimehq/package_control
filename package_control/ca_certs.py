@@ -97,9 +97,13 @@ def _merge_ca_bundles(settings):
             # regenerate if system CA file is newer
             if system_ca_bundle_exists and not regenerate:
                 regenerate = os.path.getmtime(system_ca_bundle_path) > stats.st_mtime
-            # regenerate if user CA file is newer
-            if user_ca_bundle_exists and not regenerate:
-                regenerate = os.path.getmtime(user_ca_bundle_path) > stats.st_mtime
+            # regenerate if user CA file is newer, which includes it being emptied
+            # to no longer trust its certificates
+            if user_ca_bundle_path and not regenerate:
+                try:
+                    regenerate = os.path.getmtime(user_ca_bundle_path) > stats.st_mtime
+                except FileNotFoundError:
+                    pass
 
     if regenerate:
         with open(merged_ca_bundle_path, 'w', encoding='utf-8') as merged:
