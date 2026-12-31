@@ -61,6 +61,29 @@ class PendingPackagesTests(CleanupTestCase):
         self.assertEqual(['a.sublime-package'], os.listdir(self.installed_packages_dir))
         self.assertIn(b'2.0.0', self.read_packed('a')['package-metadata.json'])
 
+    def test_locked_archive_is_upgraded(self):
+        self.add_packed('a', {'old.py': ''}, version='1.0.0')
+        cleanup = self.cleanup('a')
+        package_file = self.archive_path('a')
+        locked = {package_file}
+        rename = os.rename
+
+        def rename_unless_locked(src, dst):
+            if src in locked:
+                raise PermissionError(13, 'Permission denied')
+            rename(src, dst)
+
+        self.patch(os, 'rename', rename_unless_locked)
+        self.assertIsNone(cleanup.manager.install_package('a'))
+        self.assertEqual('1.0.0', cleanup.manager.get_version('a'))
+
+        # restart
+        locked.clear()
+        self.assertEqual({'a'}, self.cleanup('a').cleanup_pending_packages())
+        self.assertEqual(['a.sublime-package'], os.listdir(self.installed_packages_dir))
+        self.assertEqual('2.0.0', cleanup.manager.get_version('a'))
+        self.assertIn('new.py', self.read_packed('a'))
+
     def test_remove_directory(self):
         self.add_unpacked('a', {'package-control.cleanup': '', 'sub/a.py': ''})
         self.assertEqual(set(), self.cleanup().cleanup_pending_packages())
