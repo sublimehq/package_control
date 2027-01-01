@@ -6,7 +6,7 @@ import time
 import unittest
 from unittest import mock
 
-from .. import package_tasks
+from .. import package_tasks, show_error
 from ..automatic_upgrader import InstallUpdates
 from ..commands import satisfy_libraries_command, upgrade_package_command
 from ..operation_lock import OperationLock, exclusive, operation_lock
@@ -175,7 +175,7 @@ class ConcurrentOperationsTests(unittest.TestCase):
             mock.patch.object(package_tasks, 'time'),
             mock.patch('sublime.status_message'),
             # don't inform about nothing to be done
-            mock.patch.object(package_tasks, 'show_message'),
+            mock.patch.object(show_error, 'show_message'),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -362,14 +362,13 @@ class ConcurrentOperationsTests(unittest.TestCase):
     def test_searching_updates_for_quick_panel_waits(self):
         module = upgrade_package_command
         with mock.patch.object(module, 'PackageTaskRunner') as runner, \
-                mock.patch.object(module, 'ActivityIndicator'), \
-                mock.patch.object(module, 'show_message') as show_message:
+                mock.patch.object(module, 'ActivityIndicator'):
             runner.return_value.operation_lock = self.lock
             find_updates = runner.return_value.find_updates
             find_updates.return_value = []
             runner.return_value.upgrade_libraries.return_value = None
             self.assert_waits(self.run_command(module.UpgradePackageCommand()), find_updates)
-        self.assertEqual(1, show_message.call_count)
+        self.assertEqual(1, runner.return_value.report_up_to_date.call_count)
 
     def test_satisfying_libraries_waits(self):
         module = satisfy_libraries_command

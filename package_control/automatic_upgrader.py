@@ -143,6 +143,7 @@ class NotifyUpdates(UpdateStrategy):
         )
         # no packages available, most likely a connection error
         if tasks is False:
+            runner.report_unavailable('upgrade', progress, unattended=True)
             return True
 
         # libraries are not reliably found, while being modified by another operation

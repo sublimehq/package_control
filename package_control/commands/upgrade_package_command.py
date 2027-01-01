@@ -4,9 +4,7 @@ import sublime
 import sublime_plugin
 
 from ..activity_indicator import ActivityIndicator
-from ..console_write import console_write
 from ..package_tasks import USE_QUICK_PANEL_ITEM, PackageTaskRunner
-from ..show_error import show_message
 
 
 class UpgradePackageCommand(sublime_plugin.ApplicationCommand):
@@ -25,28 +23,13 @@ class UpgradePackageCommand(sublime_plugin.ApplicationCommand):
                 with upgrader.operation_lock.acquire(progress):
                     tasks = upgrader.find_updates()
                 if tasks is False:
-                    message = 'There are no packages available for upgrade'
-                    console_write(message)
-                    progress.finish(message)
-                    show_message(
-                        '''
-                        %s
-
-                        Please see https://packagecontrol.io/docs/troubleshooting for help
-                        ''',
-                        message
-                    )
+                    upgrader.report_unavailable('upgrade', progress)
                     return
 
                 if not tasks:
-                    message = 'All packages up-to-date!'
-                    console_write(message)
                     # libraries are to be updated, even if no package is
                     library_message = upgrader.upgrade_libraries(progress)
-                    if library_message:
-                        message += ' ' + library_message
-                    progress.finish(message)
-                    show_message(message)
+                    upgrader.report_up_to_date('All packages up-to-date!', library_message, progress)
                     return
 
             def on_done(picked):

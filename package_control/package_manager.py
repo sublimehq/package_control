@@ -27,6 +27,7 @@ from .console_write import console_write
 from .download_manager import http_get, is_download_allowed
 from .downloaders.download_size_limit import MAX_DOWNLOAD_SIZE
 from .downloaders.downloader_exception import DownloaderException
+from .failures import Failures
 from .package_io import (
     create_empty_file,
     get_installed_package_path,
@@ -216,6 +217,8 @@ class PackageManager:
         self.settings['max_releases'] = 1
 
         self.registry = PackageRegistry(self.settings)
+        # errors, which occurred downloading packages or libraries
+        self.download_failures = Failures()
 
         # Use the cache to see if settings have changed since the last
         # time the package manager was created, and clearing any cached
@@ -572,6 +575,15 @@ class PackageManager:
             and (allow_prereleases or PackageVersion(release['version']).is_final)
         ]
 
+    def get_failures(self):
+        """
+        :return:
+            A ``Failures`` object with all errors, which occurred fetching
+            information or downloading packages and libraries
+        """
+
+        return self.registry.failures.merged(self.download_failures)
+
     def list_repositories(self):
         """
         Returns a master list of all repositories pulled from all sources
@@ -872,6 +884,7 @@ class PackageManager:
             return package_zip
 
         except DownloaderException as e:
+            self.download_failures[url] = e
             console_write(
                 '''
                 Unable to download "%s": %s

@@ -7,9 +7,8 @@ import sublime_plugin
 
 from .. import text
 from ..activity_indicator import ActivityIndicator
-from ..console_write import console_write
 from ..package_manager import PackageManager
-from ..show_error import show_message
+from ..show_error import report_result
 from ..sys_path import python_versions
 
 USE_QUICK_PANEL_ITEM = hasattr(sublime, "QuickPanelItem")
@@ -29,16 +28,11 @@ class ListAvailableLibrariesCommand(sublime_plugin.ApplicationCommand):
             with ActivityIndicator("Loading libraries...") as progress:
                 libraries = manager.registry.get_libraries()
                 if not libraries:
-                    message = "There are no libraries available for installation"
-                    console_write(message)
-                    progress.finish(message)
-                    show_message(
-                        """
-                        %s
-
-                        Please see https://packagecontrol.io/docs/troubleshooting for help
-                        """,
-                        message,
+                    report_result(
+                        "There are no libraries available for installation",
+                        manager.registry.failures,
+                        progress,
+                        troubleshooting=True,
                     )
                     return
 

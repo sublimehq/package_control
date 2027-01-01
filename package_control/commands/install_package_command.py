@@ -4,9 +4,7 @@ import sublime
 import sublime_plugin
 
 from ..activity_indicator import ActivityIndicator
-from ..console_write import console_write
 from ..package_tasks import PackageTaskRunner
-from ..show_error import show_message
 
 
 class InstallPackageCommand(sublime_plugin.ApplicationCommand):
@@ -24,17 +22,7 @@ class InstallPackageCommand(sublime_plugin.ApplicationCommand):
             with ActivityIndicator('Loading packages...') as progress:
                 tasks = installer.create_package_tasks(actions=(installer.INSTALL, installer.OVERWRITE))
                 if not tasks:
-                    message = 'There are no packages available for installation'
-                    console_write(message)
-                    progress.finish(message)
-                    show_message(
-                        '''
-                        %s
-
-                        Please see https://packagecontrol.io/docs/troubleshooting for help
-                        ''',
-                        message
-                    )
+                    installer.report_unavailable('installation', progress)
                     return
 
             def on_done(picked):

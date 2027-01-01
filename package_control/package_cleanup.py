@@ -463,6 +463,10 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
                 '''
             )
 
+            # migration may have been impossible, as sources couldn't be fetched
+            if self.manager.registry.failures:
+                message += '\n\n' + self.manager.registry.failures.describe()
+
             show_message(message)
 
         return incompatible_packages
