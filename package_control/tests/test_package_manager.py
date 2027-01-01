@@ -654,6 +654,17 @@ class RenamePackageTests(InstallTestCase):
             self.assertEqual({'a.txt': b'linked'}, read_files(target))
             package_manager.delete_directory(self.package_path('new'))
 
+    def test_directory_is_kept_if_backup_fails(self):
+        self.add_unpacked('old', {'a.txt': 'old'})
+        self.add_unpacked('new', {'a.txt': 'new'})
+        rename = os.rename
+        backup_root = os.path.join(self.data_dir, 'Backup')
+        self.patch(os, 'rename', lambda src, dst: fail() if dst.startswith(backup_root) else rename(src, dst))
+        self.patch(shutil, 'copytree', fail)
+        self.assertTrue(self.manager().rename_package('old', 'new'))
+        self.assertEqual({'a.txt': b'old'}, self.read_unpacked('old'))
+        self.assertEqual({'a.txt': b'new'}, self.read_unpacked('new'))
+
     def test_failure_is_not_ignored(self):
         self.add_unpacked('old', {'a.txt': ''})
         self.patch(os, 'rename', fail)
@@ -699,6 +710,19 @@ class RemovePackageTests(InstallTestCase):
         self.assertIs(True, self.manager().remove_package('a'))
         self.assertEqual([], os.listdir(self.packages_dir))
         self.assertEqual({'a/.git/config': b'text', 'a/a.txt': b'text'}, self.backups())
+
+    def test_nothing_is_removed_if_backup_fails(self):
+        self.pc_settings['installed_packages'] = ['a', 'b']
+        self.add_packed('a', {}, version='1.0.0')
+        shutil.copy(self.archive_path('a'), self.archive_path('a') + '-new')
+        self.add_unpacked('a', {'a.txt': 'text'})
+        files = read_files(self.data_dir)
+        self.patch(os, 'rename', fail)
+        self.patch(shutil, 'copytree', fail)
+        self.assertIs(False, self.manager().remove_package('a'))
+        # no cleanup marker, which would delete the directory at next start
+        self.assertEqual(files, read_files(self.data_dir))
+        self.assertEqual(['a', 'b'], self.pc_settings['installed_packages'])
 
     def test_missing_package(self):
         self.assertIs(False, self.manager().remove_package('a'))
