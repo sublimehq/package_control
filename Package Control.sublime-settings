@@ -107,14 +107,18 @@
 	// If packages should be automatically upgraded.
 	// Valid values are:
 	// - true or "install": install all available package and library updates
+	// - "startup": install them when ST starts, but only notify about those
+	//   found by checks, which are repeated while it is running
 	// - "notify": don't modify anything, only display the number of available
 	//   package and library updates in the status bar
 	// - false or "disabled": don't check for updates
-	"auto_upgrade": "notify",
+	"auto_upgrade": "startup",
 
 	// The minimum frequency in hours in which to check for automatic upgrades.
 	// Checks run when ST starts and are repeated while it is running.
 	// Setting this to 0 checks at every start only.
+	// With "auto_upgrade": "startup" every start upgrades, no matter how
+	// recent the last check was.
 	"auto_upgrade_frequency": 8,
 
 	// Packages to not auto upgrade

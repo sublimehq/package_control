@@ -6,6 +6,7 @@ import time
 import traceback
 
 import sublime
+import sublime_plugin
 
 from . import sys_path
 from .activity_indicator import ActivityIndicator
@@ -20,11 +21,15 @@ from .update_notification import update_notification
 DISABLED = 'disabled'
 INSTALL = 'install'
 NOTIFY = 'notify'
+STARTUP = 'startup'
 
 
-def upgrade_mode(settings):
+def upgrade_mode(settings, at_start=False):
     """
     Interpret the `auto_upgrade` setting
+
+    :param at_start:
+        Whether it is to be applied to the run after start of ST
 
     :return:
         ``DISABLED``, ``NOTIFY`` or ``INSTALL``
@@ -35,6 +40,8 @@ def upgrade_mode(settings):
         return DISABLED
     if value is True or value == INSTALL:
         return INSTALL
+    if value == STARTUP:
+        return INSTALL if at_start else NOTIFY
     if value != NOTIFY:
         console_write(
             '''
@@ -68,6 +75,8 @@ class UpdateStrategy:
 
     def __init__(self, notification=update_notification):
         self.notification = notification
+        # the plugin is reloaded then, so remaining work is up to the new one
+        self.updated_package_control = False
 
     def run(self, runner, progress):
         """
@@ -120,6 +129,7 @@ class InstallUpdates(UpdateStrategy):
                 progress=progress
             )
             network_failed = network_failed or manager.get_failures().is_network_failure
+            self.updated_package_control = not completed
 
         # deferred packages stay disabled until restart, so the user needs to know
         if runner.deferred_packages:
@@ -174,14 +184,36 @@ STRATEGIES = {
 }
 
 
-def update_strategy_for(settings, notification=update_notification):
+def update_strategy_for(settings, notification=update_notification, at_start=False):
     """
     :return:
         The ``UpdateStrategy`` to apply or ``None``, if disabled
     """
 
-    strategy = STRATEGIES.get(upgrade_mode(settings))
+    strategy = STRATEGIES.get(upgrade_mode(settings, at_start))
     return strategy(notification) if strategy else None
+
+
+class StartOfST:
+
+    """
+    Remembers, whether the run after start of ST has been completed.
+
+    Reloading the plugin, e.g. after having upgraded Package Control, starts
+    another scheduler. Therefore it is stored in ``sublime_plugin``, which outlives plugins.
+
+    :param namespace:
+        The object to store the state in
+    """
+
+    def __init__(self, namespace=sublime_plugin):
+        self.namespace = namespace
+
+    def is_pending(self):
+        return not getattr(self.namespace, '_package_control_started', False)
+
+    def finish(self):
+        self.namespace._package_control_started = True
 
 
 class AutomaticUpgrader:
@@ -194,11 +226,14 @@ class AutomaticUpgrader:
     This class decides when to run, an ``UpdateStrategy`` decides what to do.
     """
 
-    def __init__(self, manager=None, notification=update_notification, clock=time.time):
+    def __init__(self, manager=None, notification=update_notification, clock=time.time, start_of_st=None):
         # a new manager reads current settings and package lists
         self.manager = manager or PackageManager()
         self.notification = notification
         self.clock = clock
+        self.start_of_st = start_of_st or StartOfST()
+        self.at_start = False
+        self.updated_package_control = False
         self.attempted = None
         self.last_run = 0
         self.last_version = 0
@@ -217,6 +252,15 @@ class AutomaticUpgrader:
             The time of this attempt is stored in ``attempted``.
         """
 
+        self.at_start = not periodic and self.start_of_st.is_pending()
+        try:
+            self._run_if_due(periodic, last_attempt)
+        finally:
+            # upgrading the remaining packages is still part of start of ST
+            if not self.updated_package_control:
+                self.start_of_st.finish()
+
+    def _run_if_due(self, periodic, last_attempt):
         settings = self.manager.settings
         if upgrade_mode(settings) == DISABLED:
             return
@@ -255,6 +299,10 @@ class AutomaticUpgrader:
         if last_attempt is not None and now - last_attempt < frequency * 60 * 60:
             return False
 
+        # checks while ST was running must not delay upgrading at its next start
+        if self.at_start and self.manager.settings.get('auto_upgrade') == STARTUP:
+            return True
+
         if self.last_version not in (0, self.current_version):
             return True
 
@@ -263,7 +311,7 @@ class AutomaticUpgrader:
 
         # The last run may have installed updates or failed to find any, because
         # of being offline. Without a list to restore, a search is required.
-        return not self.notification.is_known() and upgrade_mode(self.manager.settings) == NOTIFY
+        return not self.notification.is_known() and upgrade_mode(self.manager.settings, self.at_start) == NOTIFY
 
     def report_skipped(self):
         last_run = datetime.datetime.fromtimestamp(self.last_run)
@@ -310,7 +358,7 @@ class AutomaticUpgrader:
             }, fp=fobj)
 
     def strategy(self):
-        return update_strategy_for(self.manager.settings, self.notification)
+        return update_strategy_for(self.manager.settings, self.notification, self.at_start)
 
     def create_runner(self):
         return PackageTaskRunner(self.manager, self.notification)
@@ -322,8 +370,10 @@ class AutomaticUpgrader:
         """
 
         policy = ReleaseAgePolicy.from_settings(self.manager.settings)
+        strategy = self.strategy()
         with ActivityIndicator('Searching updates...') as progress, self.manager.restrict_releases(policy):
-            completed = self.strategy().run(self.create_runner(), progress)
+            completed = strategy.run(self.create_runner(), progress)
+        self.updated_package_control = strategy.updated_package_control
 
         if completed:
             self.save_last_run()

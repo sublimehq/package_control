@@ -11,6 +11,7 @@ from ..automatic_upgrader import (
     AutomaticUpgrader,
     InstallUpdates,
     NotifyUpdates,
+    StartOfST,
     update_strategy_for,
     upgrade_mode,
 )
@@ -207,11 +208,21 @@ class UpdateStrategyTests(NotificationTestCase):
             (True, "install"),
             ("install", "install"),
             ("notify", "notify"),
+            ("startup", "notify"),
             # an unknown value must not modify packages
             ("notfy", "notify"),
             (["install"], "notify"),
         ):
             self.assertEqual(expected, upgrade_mode({"auto_upgrade": value}), repr(value))
+
+    def test_upgrade_mode_at_start(self):
+        for value, expected in (
+            ("startup", "install"),
+            (False, "disabled"),
+            (True, "install"),
+            ("notify", "notify"),
+        ):
+            self.assertEqual(expected, upgrade_mode({"auto_upgrade": value}, at_start=True), repr(value))
 
     def test_strategy_selection(self):
         for value, expected in ((True, InstallUpdates), ("notify", NotifyUpdates), (False, type(None))):
@@ -339,9 +350,14 @@ class UpdateStrategyTests(NotificationTestCase):
 
 
 class AutomaticUpgraderTests(NotificationTestCase):
+    def setUp(self):
+        super().setUp()
+        # must not mark the real start of ST as handled
+        self.start_of_st = StartOfST(mock.Mock(spec=[]))
+
     def upgrader(self, settings, next_run=0, packages=()):
         manager = fake_manager(installed={"a": "1.0.0"}, packages=packages, settings=settings)
-        upgrader = AutomaticUpgrader(manager, self.notification)
+        upgrader = AutomaticUpgrader(manager, self.notification, start_of_st=self.start_of_st)
         upgrader.load_last_run = lambda: setattr(upgrader, "next_run", next_run)
         upgrader.save_last_run = mock.Mock()
         upgrader.create_runner = lambda: fake_runner(manager, self.notification)
@@ -490,3 +506,74 @@ class AutomaticUpgraderTests(NotificationTestCase):
                 upgrader.run(periodic=periodic)
             self.assertEqual(restored, self.status is not None)
             self.assertEqual(restored, stdout.write.called)
+
+    def startup_upgrader(self, next_run=4102444800, updated_package_control=False):
+        """
+        An upgrader in "startup" mode, which records the strategies being run
+        """
+
+        upgrader = self.upgrader({"auto_upgrade": "startup"}, next_run)
+        upgrader.clock = lambda: 1000000
+        upgrader.runs = []
+
+        def run(strategy, runner, progress):
+            upgrader.runs.append(type(strategy))
+            strategy.updated_package_control = updated_package_control
+            return not updated_package_control
+
+        for strategy in (InstallUpdates, NotifyUpdates):
+            patcher = mock.patch.object(strategy, "run", lambda s, r, p: run(s, r, p))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return upgrader
+
+    def test_startup_mode_installs_at_start_even_if_not_due(self):
+        upgrader = self.startup_upgrader()
+        upgrader.run()
+        self.assertEqual([InstallUpdates], upgrader.runs)
+
+    def test_startup_mode_only_notifies_while_running(self):
+        self.startup_upgrader().run()
+        upgrader = self.startup_upgrader(next_run=0)
+        upgrader.run(periodic=True)
+        self.assertEqual([NotifyUpdates], upgrader.runs)
+
+    def test_startup_mode_does_not_install_after_reload(self):
+        # e.g. Package Control was upgraded manually, while ST is running
+        self.startup_upgrader().run()
+        upgrader = self.startup_upgrader(next_run=0)
+        upgrader.run()
+        self.assertEqual([NotifyUpdates], upgrader.runs)
+
+    def test_startup_mode_continues_after_upgrading_package_control(self):
+        self.startup_upgrader(updated_package_control=True).run()
+        upgrader = self.startup_upgrader()
+        upgrader.run()
+        self.assertEqual([InstallUpdates], upgrader.runs)
+
+    def test_startup_mode_does_not_install_later_after_failed_start(self):
+        upgrader = self.startup_upgrader()
+
+        def fail():
+            raise RuntimeError("expected by test")
+
+        upgrader.upgrade_packages = fail
+        with self.assertRaises(RuntimeError):
+            upgrader.run()
+        upgrader = self.startup_upgrader(next_run=0)
+        upgrader.run(periodic=True)
+        self.assertEqual([NotifyUpdates], upgrader.runs)
+
+    def test_changing_mode_while_running_does_not_install(self):
+        self.upgrader({"auto_upgrade": False}).run()
+        upgrader = self.startup_upgrader(next_run=0)
+        upgrader.run()
+        self.assertEqual([NotifyUpdates], upgrader.runs)
+
+    def test_installing_reports_upgrade_of_package_control(self):
+        for completed in (True, False):
+            runner = fake_runner(fake_manager(), self.notification)
+            runner.upgrade_packages = lambda **kwargs: completed
+            strategy = InstallUpdates(self.notification)
+            strategy.run(runner, None)
+            self.assertIs(not completed, strategy.updated_package_control)
