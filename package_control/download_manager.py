@@ -363,7 +363,7 @@ class DownloadManager:
             The string contents of the URL
         """
 
-        is_ssl = re.search('^https://', url) is not None
+        is_ssl = url[:8].lower() == 'https://'
 
         url = update_url(url, self.settings.get('debug'))
 

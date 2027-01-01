@@ -6,6 +6,7 @@ from ..console_write import console_write
 
 class PersistentHandler:
     connection = None
+    destination = None
     use_count = 0
 
     def close(self):
@@ -38,7 +39,10 @@ class PersistentHandler:
         if not host:
             raise URLError('no host given')
 
-        if self.connection and self.connection.host != host:
+        # `connection.host` lacks the port and is replaced by the target of a
+        # tunnel, so it isn't sufficient to identify where a connection leads to
+        destination = (host, req._tunnel_host)
+        if self.connection and (self.connection.host != host or self.destination != destination):
             self.close()
 
         # Re-use the connection if possible
@@ -81,6 +85,7 @@ class PersistentHandler:
         # Keep the connection around for re-use
         if r.is_keep_alive():
             self.connection = h
+            self.destination = destination
         else:
             if self._debuglevel == 5:
                 s = '' if self.use_count == 1 else 's'

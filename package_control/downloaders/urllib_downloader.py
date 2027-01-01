@@ -310,7 +310,7 @@ class UrlLibDownloader(DecodingDownloader, LimitingDownloader, CachingDownloader
                 try:
                     ca_certs = get_ca_bundle_path(self.settings)
                 except (DownloaderException, OSError):
-                    if url.startswith('https:'):
+                    if url[:8].lower() == 'https://':
                         raise
                     # redirects to https will fail without CA bundle
                     ca_certs = None
