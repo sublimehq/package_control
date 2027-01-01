@@ -286,21 +286,30 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
             # Finish reinstalling packages that could not be upgraded due to in-use files
             reinstall_file = os.path.join(package_dir, 'package-control.reinstall')
             if os.path.exists(reinstall_file):
-                # Keep metadata of the replaced version, so it is still handled as upgrade.
-                metadata_file = os.path.normcase(os.path.join(package_dir, 'package-metadata.json'))
-                if not clear_directory(package_dir, {metadata_file}):
-                    self.failed_cleanup.add(package_name)
-                    create_empty_file(reinstall_file)
-                    console_write(
-                        '''
-                        Unable to clear package directory "%s" for re-install.
-                        A restart of your computer may be required to unlock files.
-                        ''',
-                        package_name
-                    )
+                result = self.manager.install_deferred_package(package_name)
+                if result is True:
+                    self.notification.discard({package_name})
 
-                elif not self.reinstall_package(package_name):
-                    create_empty_file(reinstall_file)
+                elif result is False:
+                    self.failed_cleanup.add(package_name)
+
+                else:
+                    # no archive was kept, so download it
+                    # Keep metadata of the replaced version, so it is still handled as upgrade.
+                    metadata_file = os.path.normcase(os.path.join(package_dir, 'package-metadata.json'))
+                    if not clear_directory(package_dir, {metadata_file}):
+                        self.failed_cleanup.add(package_name)
+                        create_empty_file(reinstall_file)
+                        console_write(
+                            '''
+                            Unable to clear package directory "%s" for re-install.
+                            A restart of your computer may be required to unlock files.
+                            ''',
+                            package_name
+                        )
+
+                    elif not self.reinstall_package(package_name):
+                        create_empty_file(reinstall_file)
 
             # Convert unpacked managed package into unmanaged package,
             # if folder name no longer matches original package name,
