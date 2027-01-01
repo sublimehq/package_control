@@ -1,13 +1,16 @@
 import base64
 import os
+import socket
 import stat
 import subprocess
 import tempfile
+import threading
 import unittest
 
 from .. import downloaders
 from ..downloaders import cli_downloader
 from ..downloaders.binary_not_found_error import BinaryNotFoundError
+from ..downloaders.downloader_exception import DownloaderException
 from ._fakes import patch_in_this_thread
 from ._servers import LoopbackServer
 
@@ -28,6 +31,7 @@ class CliCredentialTestsMixin:
     """
 
     def setUp(self):
+        self.password = PASSWORD
         self.server = LoopbackServer(self.respond)
         self.addCleanup(self.server.close)
 
@@ -59,12 +63,12 @@ class CliCredentialTestsMixin:
         if path.startswith('http://'):
             if headers.get('Proxy-Authorization') != basic('proxy-user', PROXY_PASSWORD):
                 return 407, {'Proxy-Authenticate': 'Basic realm="proxy"'}, b''
-        if headers.get('Authorization') != basic('user', PASSWORD):
+        if headers.get('Authorization') != basic('user', self.password):
             return 401, {'WWW-Authenticate': 'Basic realm="test"'}, b''
         return 200, {}, b'content'
 
     def download(self, **settings):
-        credentials = ['user', PASSWORD]
+        credentials = ['user', self.password]
         settings['http_basic_auth'] = {
             self.server.netloc: credentials,
             'http://' + self.server.netloc: credentials,
@@ -90,6 +94,13 @@ class CliCredentialTestsMixin:
         self.assertEqual(b'content', self.download())
         self.assert_secrets_are_hidden()
 
+    def test_password_with_surrounding_spaces(self):
+        self.password = ' SECRET spaced '
+        self.assertEqual(b'content', self.download())
+        self.assert_secrets_are_hidden()
+        for args in self.commands:
+            self.assertNotIn('Basic ', ' '.join(args))
+
     def test_proxy_auth(self):
         self.environment = {'http_proxy': self.server.url}
         self.assertEqual(b'content', self.download(
@@ -97,6 +108,74 @@ class CliCredentialTestsMixin:
         ))
         self.assertTrue(self.server.requests[-1][0].startswith('http://'))
         self.assert_secrets_are_hidden()
+
+
+class CliTimeoutTestsMixin:
+    def test_repeated_timeouts(self):
+        release = threading.Event()
+
+        def respond(path, headers):
+            release.wait(10)
+            return 200, {}, b''
+
+        server = LoopbackServer(respond)
+        self.addCleanup(server.close)
+        self.addCleanup(release.set)
+        try:
+            downloader = self.downloader_class({})
+        except BinaryNotFoundError as e:
+            self.skipTest(str(e))
+
+        with self.assertRaisesRegex(DownloaderException, 'Error. Timed out downloading .* after 2 attempts'):
+            downloader.download(server.url + '/a', 'Error.', 1, 2)
+        # the program must not keep retrying on its own
+        self.assertEqual(self.requests_per_attempt * 2, len(server.requests))
+
+    def test_connection_closed_by_server(self):
+        """
+        A re-used connection, which the server has closed, is replaced
+        """
+
+        listener = socket.socket()
+        listener.bind(('127.0.0.1', 0))
+        listener.listen(2)
+        self.addCleanup(listener.close)
+        responses = (
+            b'HTTP/1.1 302 Found\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n',
+            b'HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\ncontent',
+        )
+
+        def serve():
+            try:
+                for response in responses:
+                    connection = listener.accept()[0]
+                    connection.settimeout(3)
+                    with connection:
+                        connection.recv(65536)
+                        connection.sendall(response)
+                        # close without answering the next request
+                        connection.recv(65536)
+            except OSError:
+                pass
+
+        threading.Thread(target=serve, daemon=True).start()
+        try:
+            downloader = self.downloader_class({})
+        except BinaryNotFoundError as e:
+            self.skipTest(str(e))
+
+        url = 'http://127.0.0.1:{}/a'.format(listener.getsockname()[1])
+        self.assertEqual(b'content', downloader.download(url, '', 3, 1))
+
+
+class CurlTimeoutTests(CliTimeoutTestsMixin, unittest.TestCase):
+    downloader_class = downloaders.CurlDownloader
+    requests_per_attempt = 1
+
+
+class WgetTimeoutTests(CliTimeoutTestsMixin, unittest.TestCase):
+    downloader_class = downloaders.WgetDownloader
+    requests_per_attempt = 2
 
 
 class CurlCredentialTests(CliCredentialTestsMixin, unittest.TestCase):

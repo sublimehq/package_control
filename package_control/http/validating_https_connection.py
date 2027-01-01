@@ -1,16 +1,14 @@
-import base64
-import hashlib
-import os
+import ipaddress
 import re
 import socket
 import ssl
 from http.client import HTTPS_PORT
-from urllib.request import parse_http_list, parse_keqv_list
 
 from ..console_write import console_write
 from .debuggable_http_connection import DebuggableHTTPConnection
 from .debuggable_https_response import DebuggableHTTPSResponse
 from .invalid_certificate_exception import InvalidCertificateException
+from .proxy_auth import build_proxy_authorization
 
 
 class ValidatingHTTPSConnection(DebuggableHTTPConnection):
@@ -90,6 +88,27 @@ class ValidatingHTTPSConnection(DebuggableHTTPConnection):
         else:
             return [x[0][1] for x in cert['subject'] if x[0][0].lower() == 'commonname']
 
+    @staticmethod
+    def matches_ip_address(cert, hostname):
+        """
+        Checks if the cert is valid for an IP address
+
+        :param cert: A dict from SSLSocket.getpeercert()
+
+        :param hostname: A string hostname or IP address
+
+        :return: A boolean if the hostname is an IP address the cert is valid for
+        """
+
+        try:
+            address = ipaddress.ip_address(hostname)
+            return any(
+                name == 'IP Address' and ipaddress.ip_address(value.strip()) == address
+                for name, value in cert.get('subjectAltName', ())
+            )
+        except ValueError:
+            return False
+
     def validate_cert_host(self, cert, hostname):
         """
         Checks if the cert is valid for the hostname
@@ -101,6 +120,8 @@ class ValidatingHTTPSConnection(DebuggableHTTPConnection):
         :return: A boolean if the cert is valid for the hostname
         """
 
+        if self.matches_ip_address(cert, hostname):
+            return True
         hosts = self.get_valid_hosts_for_cert(cert)
         for host in hosts:
             host_re = host.replace('.', r'\.').replace('*', r'[^.]*')
@@ -148,24 +169,29 @@ class ValidatingHTTPSConnection(DebuggableHTTPConnection):
 
         content_length = 0
         close_connection = False
+        challenges = []
         while True:
             line = response.fp.readline()
 
             line = line.decode('iso-8859-1')
 
-            if line == '\r\n':
+            # the end of the headers or of the connection
+            if line in ('\r\n', '\n', ''):
                 break
 
             headers.append(line.rstrip())
 
-            parts = line.rstrip().split(': ', 1)
-            name = parts[0].lower()
-            value = parts[1].lower().strip()
+            name, _, value = line.partition(':')
+            name = name.strip().lower()
+            value = value.strip()
             if name == 'content-length':
                 content_length = int(value)
 
-            if name in ['connection', 'proxy-connection'] and value == 'close':
+            elif name in ['connection', 'proxy-connection'] and value.lower() == 'close':
                 close_connection = True
+
+            elif name == 'proxy-authenticate':
+                challenges.append(value)
 
         if self.debuglevel in [-1, 5]:
             indented_headers = '\n  '.join(headers)
@@ -182,27 +208,13 @@ class ValidatingHTTPSConnection(DebuggableHTTPConnection):
             if content_length:
                 response._safe_read(content_length)
 
-            supported_auth_methods = {}
-            for line in headers:
-                parts = line.split(': ', 1)
-                if parts[0].lower() != 'proxy-authenticate':
-                    continue
-                details = parts[1].split(' ', 1)
-                supported_auth_methods[details[0].lower()] = details[1] if len(details) > 1 else ''
-
             username, password = self.passwd.find_user_password(None, "%s:%s" % (
                 self._proxy_host, self._proxy_port))
 
-            if 'digest' in supported_auth_methods:
-                response_value = self.build_digest_response(
-                    supported_auth_methods['digest'], username, password)
-                if response_value:
-                    self._tunnel_headers['Proxy-Authorization'] = "Digest %s" % response_value
-
-            elif 'basic' in supported_auth_methods:
-                response_value = "%s:%s" % (username, password)
-                response_value = base64.b64encode(response_value.encode('utf-8')).decode('utf-8')
-                self._tunnel_headers['Proxy-Authorization'] = "Basic %s" % response_value.strip()
+            authorization = build_proxy_authorization(
+                challenges, username, password, "%s:%s" % (self.host, self.port))
+            if authorization:
+                self._tunnel_headers['Proxy-Authorization'] = authorization
 
             if 'Proxy-Authorization' in self._tunnel_headers:
                 self.host = self._proxy_host
@@ -218,83 +230,6 @@ class ValidatingHTTPSConnection(DebuggableHTTPConnection):
         if code != 200:
             self.close()
             raise socket.error("Tunnel connection failed: %d %s" % (code, message.strip()))
-
-    def build_digest_response(self, fields, username, password):
-        """
-        Takes a Proxy-Authenticate: Digest header and creates a response
-        header
-
-        :param fields:
-            The string portion of the Proxy-Authenticate header after
-            "Digest "
-
-        :param username:
-            The username to use for the response
-
-        :param password:
-            The password to use for the response
-
-        :return:
-            None if invalid Proxy-Authenticate header, otherwise the
-            string of fields for the Proxy-Authorization: Digest header
-        """
-
-        fields = parse_keqv_list(parse_http_list(fields))
-
-        realm = fields.get('realm')
-        nonce = fields.get('nonce')
-        qop = fields.get('qop')
-        algorithm = fields.get('algorithm')
-        if algorithm:
-            algorithm = algorithm.lower()
-        opaque = fields.get('opaque')
-
-        if algorithm in ['md5', None]:
-            def md5hash(string):
-                return hashlib.md5(string).hexdigest()
-            hash = md5hash
-
-        elif algorithm == 'sha':
-            def sha1hash(string):
-                return hashlib.sha1(string).hexdigest()
-            hash = sha1hash
-
-        else:
-            return None
-
-        host_port = "%s:%s" % (self.host, self.port)
-
-        a1 = "%s:%s:%s" % (username, realm, password)
-        a2 = "CONNECT:%s" % host_port
-        ha1 = hash(a1)
-        ha2 = hash(a2)
-
-        if qop is None:
-            response = hash("%s:%s:%s" % (ha1, nonce, ha2))
-        elif qop == 'auth':
-            nc = '00000001'
-            cnonce = hash(os.urandom(8))[:8]
-            response = hash("%s:%s:%s:%s:%s:%s" % (ha1, nonce, nc, cnonce, qop, ha2))
-        else:
-            return None
-
-        response_fields = {
-            'username': username,
-            'realm': realm,
-            'nonce': nonce,
-            'response': response,
-            'uri': host_port
-        }
-        if algorithm:
-            response_fields['algorithm'] = algorithm
-        if qop == 'auth':
-            response_fields['nc'] = nc
-            response_fields['cnonce'] = cnonce
-            response_fields['qop'] = qop
-        if opaque:
-            response_fields['opaque'] = opaque
-
-        return ', '.join(["%s=\"%s\"" % (field, response_fields[field]) for field in response_fields])
 
     def connect(self):
         """

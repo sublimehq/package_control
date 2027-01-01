@@ -92,7 +92,12 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
 
         command = [
             self.wget,
-            '--connect-timeout=' + str(int(timeout)),
+            # applies to resolving, connecting and each read
+            '--timeout=' + str(int(timeout)),
+            # Wget tries 20 times by default, which takes far longer than the
+            # timeout. One retry is needed, as wget also re-uses connections,
+            # which the server has closed.
+            '--tries=2',
             '-o',
             self.tmp_file,
             '-O',
@@ -118,7 +123,12 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
 
         username, password = self.get_username_password(url)
         if username and password is not None:
-            secrets.extend([('user', username), ('password', password)])
+            if username == username.strip() and password == password.strip():
+                secrets.extend([('user', username), ('password', password)])
+            else:
+                # wgetrc can't express leading or trailing spaces, but base64 can
+                header = self.build_auth_header(url)['Authorization']
+                secrets.append(('header', 'Authorization: ' + header))
             # wget would send the credentials to any redirect target asking for them
             command.append('--max-redirect=0')
 
@@ -181,6 +191,7 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
                 env['https_proxy'] = https_proxy
 
         error_string = None
+        attempts = tries
         while tries > 0:
             tries -= 1
             try:
@@ -210,6 +221,9 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
 
                 try:
                     general, headers = self.parse_output(False)
+                    # wget doesn't report e.g. read timeouts, if it is quiet
+                    if e.returncode == 4 and general['status'] == 200:
+                        raise NonHttpError('Connection failed or timed out')
                     self.handle_rate_limit(headers, url)
 
                     if general['status'] == 304:
@@ -251,6 +265,10 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
                 error_string = '%s %s downloading %s.' % (error_message, download_error, url)
 
             break
+
+        if error_string is None:
+            plural = 's' if attempts > 1 else ''
+            error_string = '%s Timed out downloading %s after %d attempt%s.' % (error_message, url, attempts, plural)
 
         raise DownloaderException(error_string)
 

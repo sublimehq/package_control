@@ -2,7 +2,6 @@ import os
 import socket
 import ssl
 import sys
-import threading
 import time
 import unittest
 from unittest import mock
@@ -10,82 +9,8 @@ from unittest import mock
 from ..downloaders import DOWNLOADERS, download_size_limit
 from ..downloaders.downloader_exception import DownloaderException
 from ._fakes import SandboxTestCase
-from ._servers import LoopbackServer
+from ._servers import ConnectProxy, LoopbackServer, PROXY_PASSWORD, PROXY_USERNAME
 from ._tls import FIXTURE, server_context, trust_test_ca
-
-
-class ConnectProxy:
-
-    """
-    A proxy, which tunnels CONNECT requests
-
-    :param ssl_context:
-        An ``ssl.SSLContext`` to act as https proxy
-
-    :param inject:
-        Bytes to answer with, instead of tunneling to the server
-    """
-
-    def __init__(self, ssl_context=None, inject=None):
-        self.ssl_context = ssl_context
-        self.inject = inject
-        self.requests = []
-        self.tunneled = []
-        self.listener = socket.socket()
-        self.listener.bind(('127.0.0.1', 0))
-        self.listener.listen(5)
-        self.netloc = 'localhost:{}'.format(self.listener.getsockname()[1])
-        threading.Thread(target=self.serve, daemon=True).start()
-
-    def close(self):
-        self.listener.close()
-
-    def serve(self):
-        while True:
-            try:
-                client, _ = self.listener.accept()
-            except OSError:
-                return
-            threading.Thread(target=self.handle, args=(client,), daemon=True).start()
-
-    def handle(self, client):
-        try:
-            client.settimeout(3)
-            if self.ssl_context:
-                client = self.ssl_context.wrap_socket(client, server_side=True)
-            head = b''
-            while not head.endswith(b'\r\n\r\n'):
-                head += client.recv(1) or b'\r\n\r\n'
-            request = head.decode('ascii').split('\r\n')[0]
-            self.requests.append(request)
-            client.sendall(b'HTTP/1.1 200 Connection established\r\n\r\n')
-            data = client.recv(65536)
-            self.tunneled.append(data)
-            if self.inject:
-                client.sendall(self.inject)
-                return
-            port = int(request.split()[1].split(':')[1])
-            server = socket.create_connection(('127.0.0.1', port), 3)
-            server.sendall(data)
-            thread = threading.Thread(target=self.pipe, args=(server, client), daemon=True)
-            thread.start()
-            self.pipe(client, server)
-        except OSError:
-            pass
-        finally:
-            client.close()
-
-    @staticmethod
-    def pipe(source, target):
-        try:
-            while True:
-                data = source.recv(65536)
-                if not data:
-                    break
-                target.sendall(data)
-            target.shutdown(socket.SHUT_WR)
-        except OSError:
-            pass
 
 
 class OscryptoTestsMixin:
@@ -267,6 +192,28 @@ class OscryptoProxyTests(OscryptoTestsMixin, SandboxTestCase):
             with self.assertRaises(DownloaderException, msg=scheme):
                 self.download(scheme, proxy)
             self.assertNotIn(b'GET', b''.join(proxy.tunneled))
+
+
+class OscryptoProxyAuthTests(OscryptoTestsMixin, SandboxTestCase):
+    def download(self, challenges):
+        proxy = ConnectProxy(challenges=challenges)
+        self.addCleanup(proxy.close)
+        downloader = self.downloader_class({
+            'https_proxy': 'http://' + proxy.netloc,
+            'proxy_username': PROXY_USERNAME,
+            'proxy_password': PROXY_PASSWORD,
+        })
+        self.addCleanup(downloader.close)
+        self.assertEqual(b'content', downloader.download(self.server.url + '/a', '', 3, 1))
+        return proxy
+
+    def test_basic_authentication(self):
+        proxy = self.download(ConnectProxy.BASIC)
+        self.assertTrue(proxy.authorizations[-1].startswith('Basic '))
+
+    def test_digest_authentication_is_preferred(self):
+        proxy = self.download(ConnectProxy.BASIC + ConnectProxy.DIGEST)
+        self.assertTrue(proxy.authorizations[-1].startswith('Digest '))
 
 
 class OscryptoSizeLimitTests(OscryptoTestsMixin, SandboxTestCase):

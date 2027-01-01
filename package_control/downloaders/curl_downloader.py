@@ -180,6 +180,7 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
         command.extend(['--', strip_credentials(url)])
 
         error_string = None
+        attempts = tries
         while tries > 0:
             tries -= 1
             try:
@@ -300,6 +301,10 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
                 error_string = '%s %s downloading %s.' % (error_message, download_error, url)
 
             break
+
+        if error_string is None:
+            plural = 's' if attempts > 1 else ''
+            error_string = '%s Timed out downloading %s after %d attempt%s.' % (error_message, url, attempts, plural)
 
         raise DownloaderException(error_string)
 
