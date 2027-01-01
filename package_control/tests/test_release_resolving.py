@@ -98,6 +98,19 @@ class ReleaseResolvingTests(SandboxTestCase):
             self.releases(registry.get_package('b'))
         )
 
+    def test_tag_dates_are_looked_up_for_minimum_release_age(self):
+        self.add_json(GITHUB_API + '/commits/abc', {'commit': {'committer': {'date': '2020-01-02T03:04:05Z'}}})
+        self.add_repository(package('a', template(tags=True, base=GITHUB)))
+        registry = PackageRegistry({
+            'channels': [],
+            'repositories': [REPOSITORY],
+            'min_api_calls': True,
+            'max_releases': 1,
+            'auto_upgrade_min_age': 36,
+        })
+        self.assertEqual('2020-01-02 03:04:05', registry.get_package('a')['releases'][0]['date'])
+        self.assertEqual([REPOSITORY, GITHUB_TAGS, GITHUB_API + '/commits/abc'], self.requests)
+
     def test_branch_and_details(self):
         self.add_repository({'details': GITHUB, 'releases': [template(branch='main')]})
         pkg = self.registry().get_package('repo')
