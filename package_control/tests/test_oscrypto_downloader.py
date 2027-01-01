@@ -5,8 +5,9 @@ import sys
 import threading
 import time
 import unittest
+from unittest import mock
 
-from ..downloaders import DOWNLOADERS
+from ..downloaders import DOWNLOADERS, download_size_limit
 from ..downloaders.downloader_exception import DownloaderException
 from ._fakes import SandboxTestCase
 from ._servers import LoopbackServer
@@ -266,3 +267,18 @@ class OscryptoProxyTests(OscryptoTestsMixin, SandboxTestCase):
             with self.assertRaises(DownloaderException, msg=scheme):
                 self.download(scheme, proxy)
             self.assertNotIn(b'GET', b''.join(proxy.tunneled))
+
+
+class OscryptoSizeLimitTests(OscryptoTestsMixin, SandboxTestCase):
+    def test_size_limit(self):
+        patcher = mock.patch.object(download_size_limit, 'MAX_DOWNLOAD_SIZE', 1000)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        content = b'x' * 1001
+        chunked = '{:x}\r\n'.format(len(content)).encode('ascii') + content + b'\r\n0\r\n\r\n'
+        for headers, body in (({}, content), ({'Transfer-Encoding': 'chunked'}, chunked)):
+            self.server.respond = lambda path, _: (200, headers, body)
+            downloader = self.downloader_class({})
+            self.addCleanup(downloader.close)
+            with self.assertRaises(download_size_limit.DownloadTooLargeError, msg=headers):
+                downloader.download(self.server.url + '/a', '', 3, 1)
