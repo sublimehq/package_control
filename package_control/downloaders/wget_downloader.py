@@ -12,7 +12,7 @@ from .basic_auth_downloader import BasicAuthDownloader, strip_credentials
 from .caching_downloader import CachingDownloader
 from .cli_downloader import CliDownloader
 from .decoding_downloader import DecodingDownloader
-from .downloader_exception import DownloaderException
+from .downloader_exception import DownloaderException, NetworkException
 from .limiting_downloader import LimitingDownloader
 from .non_clean_exit_error import NonCleanExitError
 from .non_http_error import NonHttpError
@@ -191,6 +191,7 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
                 env['https_proxy'] = https_proxy
 
         error_string = None
+        error_class = NetworkException
         attempts = tries
         while tries > 0:
             tries -= 1
@@ -211,6 +212,7 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
                 return result
 
             except (NonCleanExitError) as e:
+                e_returncode = e.returncode
 
                 secure_option = '--secure-protocol=TLSv1_2'
                 if e.returncode == 2 and secure_option in command:
@@ -246,6 +248,9 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
                         continue
 
                     download_error = 'HTTP error %s' % general['status']
+                    # a proxy, which requires authentication, prevents any connection
+                    if general['status'] != 407:
+                        error_class = DownloaderException
 
                 except (NonHttpError) as e:
 
@@ -262,6 +267,10 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
                             )
                         continue
 
+                    # parse errors and file I/O errors
+                    if e_returncode in (2, 3):
+                        error_class = DownloaderException
+
                 error_string = '%s %s downloading %s.' % (error_message, download_error, url)
 
             break
@@ -270,7 +279,7 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
             plural = 's' if attempts > 1 else ''
             error_string = '%s Timed out downloading %s after %d attempt%s.' % (error_message, url, attempts, plural)
 
-        raise DownloaderException(error_string)
+        raise error_class(error_string)
 
     def write_wgetrc(self, path, options):
         """

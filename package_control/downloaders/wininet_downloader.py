@@ -15,10 +15,11 @@ from .basic_auth_downloader import BasicAuthDownloader
 from .caching_downloader import CachingDownloader
 from .decoding_downloader import DecodingDownloader
 from .download_size_limit import check_size
-from .downloader_exception import DownloaderException
+from .downloader_exception import DownloaderException, NetworkException
 from .http_error import HttpError
 from .limiting_downloader import LimitingDownloader
 from .non_http_error import NonHttpError
+from .rate_limit_exception import RateLimitException
 from .win_downloader_exception import WinDownloaderException
 
 wininet = windll.wininet
@@ -411,6 +412,7 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
                 )
 
         error_string = None
+        error_class = NetworkException
         location = None
         while tries > 0:
             tries -= 1
@@ -679,6 +681,9 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
 
                 return result
 
+            except RateLimitException:
+                raise
+
             except Exception as e:
 
                 # GitHub and BitBucket seem to time out a lot
@@ -698,6 +703,12 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
                     ''',
                     (error_message, str(e), url)
                 )
+                # only an unreachable server or proxy counts as network failure
+                if isinstance(e, HttpError):
+                    if str(e.code) != '407':
+                        error_class = DownloaderException
+                elif not isinstance(e, (NetworkException, NonHttpError)):
+                    error_class = DownloaderException
 
             finally:
                 if http_connection:
@@ -708,7 +719,11 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
         if location:
             return self.download(location, error_message, timeout, tries + 1, redirects - 1)
 
-        raise DownloaderException(error_string)
+        if error_string is None:
+            # timeouts and incomplete responses, which were tried again
+            error_string = '%s Timed out or incomplete response downloading %s.' % (error_message, url)
+
+        raise error_class(error_string)
 
     def convert_filetime_to_datetime(self, filetime):
         """

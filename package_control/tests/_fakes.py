@@ -16,6 +16,7 @@ import sublime
 
 from .. import package_disabler, package_manager, package_registry, sys_path
 from ..downloaders.downloader_exception import DownloaderException
+from ..failures import Failures
 from ..operation_lock import OperationLock
 from ..package_manager import PackageManager
 from ..settings import pc_settings_filename, preferences_filename
@@ -88,6 +89,7 @@ class FakeRegistry:
         self.libraries = {lib['name']: lib for lib in libraries}
         self.unavailable_packages = set()
         self.unavailable_libraries = set()
+        self.failures = Failures()
         # names known to the default channel
         self.public_names = set(self.packages)
 
@@ -120,6 +122,7 @@ def fake_manager(installed=None, packages=(), libraries=(), settings=None):
     manager = PackageManager.__new__(PackageManager)
     manager.settings = dict(settings or {})
     manager.registry = FakeRegistry(packages, libraries)
+    manager.download_failures = Failures()
     manager.downloads = []
 
     def download(name, url, sha256=None):
@@ -358,6 +361,7 @@ class SandboxTestCase(unittest.TestCase):
         manager.settings = {'print_messages': 'background'}
         manager.settings.update(settings)
         manager.registry = FakeRegistry(packages, libraries)
+        manager.download_failures = Failures()
         return manager
 
     def make_dir(self, *parts):

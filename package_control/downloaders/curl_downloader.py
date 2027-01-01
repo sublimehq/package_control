@@ -11,9 +11,14 @@ from .basic_auth_downloader import BasicAuthDownloader, strip_credentials
 from .caching_downloader import CachingDownloader
 from .cli_downloader import CliDownloader
 from .decoding_downloader import DecodingDownloader
-from .downloader_exception import DownloaderException
+from .downloader_exception import DownloaderException, NetworkException
 from .limiting_downloader import LimitingDownloader
 from .non_clean_exit_error import NonCleanExitError
+
+# exit codes, which are not caused by the network or the server:
+# unsupported protocol, failed initialization, malformed URL, write error,
+# read error, out of memory, bad argument and unreadable CA certificates
+LOCAL_ERRORS = {1, 2, 3, 23, 26, 27, 43, 77}
 
 
 class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, CachingDownloader, BasicAuthDownloader):
@@ -180,6 +185,7 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
         command.extend(['--', strip_credentials(url)])
 
         error_string = None
+        error_class = NetworkException
         attempts = tries
         while tries > 0:
             tries -= 1
@@ -254,6 +260,9 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
                         continue
 
                     download_error = 'HTTP error ' + code
+                    # a proxy, which requires authentication, prevents any connection
+                    if code != '407':
+                        error_class = DownloaderException
 
                 elif e.returncode == 7:
                     # If the user could not connect, check for ipv6 errors and
@@ -298,6 +307,9 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
                         )
                     continue
 
+                if e.returncode in LOCAL_ERRORS:
+                    error_class = DownloaderException
+
                 error_string = '%s %s downloading %s.' % (error_message, download_error, url)
 
             break
@@ -306,7 +318,7 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
             plural = 's' if attempts > 1 else ''
             error_string = '%s Timed out downloading %s after %d attempt%s.' % (error_message, url, attempts, plural)
 
-        raise DownloaderException(error_string)
+        raise error_class(error_string)
 
     def print_debug(self, sections):
         """

@@ -8,11 +8,12 @@ import sublime
 
 from . import text
 from .console_write import console_write
+from .failures import Failures
 from .operation_lock import exclusive, operation_lock
 from .package_disabler import PackageDisabler
 from .package_manager import PackageManager
 from .package_version import PackageVersion, parse_version
-from .show_error import show_message
+from .show_error import report_result
 from .update_notification import update_notification
 
 USE_QUICK_PANEL_ITEM = hasattr(sublime, 'QuickPanelItem')
@@ -159,28 +160,24 @@ class PackageTaskRunner(PackageDisabler):
             include_packages=packages
         )
         if tasks is False:
-            message = 'There are no packages available for installation'
-            console_write(message)
-            if progress:
-                progress.finish(message)
-            if not unattended:
-                show_message(
-                    '''
-                    %s
-
-                    Please see https://packagecontrol.io/docs/troubleshooting for help
-                    ''',
-                    message
-                )
+            self.report_unavailable('installation', progress, unattended)
             return
 
+        # missing ones may be provided by a source, which couldn't be fetched
+        unavailable = set()
+        if packages and self.manager.registry.failures:
+            unavailable = packages - self.manager.list_packages() - {task.package_name for task in tasks}
+            if unavailable:
+                report_result(
+                    'Unable to install: {}'.format(', '.join(sorted(unavailable, key=str.lower))),
+                    self.manager.registry.failures,
+                    None if tasks else progress,
+                    dialog=not unattended
+                )
+
         if not tasks:
-            message = 'All specified packages already installed!'
-            console_write(message)
-            if progress:
-                progress.finish(message)
-            if not unattended:
-                show_message(message)
+            if not unavailable:
+                report_result('All specified packages already installed!', progress=progress, dialog=not unattended)
             return
 
         return self.run_install_tasks(tasks, progress, unattended)
@@ -227,32 +224,13 @@ class PackageTaskRunner(PackageDisabler):
 
         tasks = self.find_updates(packages, ignore_packages)
         if tasks is False:
-            message = 'There are no packages available for upgrade'
-            console_write(message)
-            if progress:
-                progress.finish(message)
-            if not unattended:
-                show_message(
-                    '''
-                    %s
-
-                    Please see https://packagecontrol.io/docs/troubleshooting for help
-                    ''',
-                    message
-                )
+            self.report_unavailable('upgrade', progress, unattended)
             return True
 
         if not tasks:
-            message = 'All specified packages up-to-date!'
-            console_write(message)
             # libraries are to be updated, even if no package is
             library_message = self.upgrade_libraries(progress)
-            if library_message:
-                message += ' ' + library_message
-            if progress:
-                progress.finish(message)
-            if not unattended:
-                show_message(message)
+            self.report_up_to_date('All specified packages up-to-date!', library_message, progress, unattended)
             return True
 
         return self.run_upgrade_tasks(tasks, progress, unattended)
@@ -269,6 +247,7 @@ class PackageTaskRunner(PackageDisabler):
             A message describing the result or ``None``, if there was nothing to upgrade.
         """
 
+        self.manager.download_failures.clear()
         libraries = self.manager.find_library_updates()
         if libraries:
             if progress:
@@ -286,6 +265,66 @@ class PackageTaskRunner(PackageDisabler):
 
         self.notification.refresh_libraries(self.manager)
         return message
+
+    def report_unavailable(self, purpose, progress=None, unattended=False):
+        """
+        Report, that no packages are available, and why
+
+        :param purpose:
+            What packages are needed for, e.g. "installation" or "upgrade"
+
+        :param progress:
+            An ``ActivityIndicator`` object to use for status information.
+
+        :param unattended:
+            If ``True`` suppress message dialogs.
+        """
+
+        report_result(
+            'There are no packages available for {}'.format(purpose),
+            self.manager.registry.failures,
+            progress,
+            dialog=not unattended,
+            troubleshooting=True
+        )
+
+    def report_up_to_date(self, message, library_message=None, progress=None, unattended=False):
+        """
+        Report, that no package needed to be upgraded
+
+        :param message:
+            The message to display, if all sources were searched
+
+        :param library_message:
+            The result of ``upgrade_libraries()``
+
+        :param progress:
+            An ``ActivityIndicator`` object to use for status information.
+
+        :param unattended:
+            If ``True`` suppress message dialogs.
+        """
+
+        if self.manager.registry.failures:
+            message = 'No package updates found, but not all sources could be searched.'
+        if library_message:
+            message += ' ' + library_message
+
+        report_result(message, self.manager.get_failures(), progress, dialog=not unattended)
+
+    def _report_tasks_result(self, message, libraries_installed, progress, unattended):
+        """
+        Report the result of installing or upgrading packages
+        """
+
+        if libraries_installed:
+            failures = self.manager.download_failures
+        else:
+            message = '{}. Some libraries could not be installed.'.format(message.rstrip('. !'))
+            failures = self.manager.get_failures()
+
+        # a successful operation is only displayed in the status bar
+        report_result(message, failures, progress, dialog=bool(failures) and not unattended)
 
     @exclusive
     def remove_packages(self, packages, progress=None, package_kind=''):
@@ -388,6 +427,7 @@ class PackageTaskRunner(PackageDisabler):
             If ``True`` suppress message dialogs and don't focus "Package Control Messages".
         """
 
+        self.manager.download_failures.clear()
         installed_packages = self.manager.installed_packages()
         found_packages = self.manager.list_packages()
 
@@ -407,9 +447,17 @@ class PackageTaskRunner(PackageDisabler):
             self.remove_packages(orphaned_packages, progress, package_kind='orphaned')
 
         message = 'All packages satisfied!'
-        console_write(message)
-        if progress:
-            progress.finish(message)
+        failures = self.manager.get_failures()
+        missing_packages = installed_packages - self.manager.list_packages() if failures else None
+        if missing_packages:
+            message = 'Unable to install missing packages: {}'.format(
+                ', '.join(sorted(missing_packages, key=str.lower)))
+        else:
+            failures = Failures()
+
+        # failed downloads have already been displayed while installing
+        dialog = not unattended and bool(failures) and bool(self.manager.registry.failures)
+        report_result(message, failures, progress, dialog=dialog)
 
     @exclusive
     def run_install_tasks(self, tasks, progress=None, unattended=False, package_kind=''):
@@ -454,6 +502,7 @@ class PackageTaskRunner(PackageDisabler):
         self.disable_packages({self.INSTALL: package_names})
         time.sleep(0.7)
 
+        self.manager.download_failures.clear()
         num_success = 0
 
         try:
@@ -468,7 +517,7 @@ class PackageTaskRunner(PackageDisabler):
                     package_names.remove(task.package_name)
 
             required_libraries = self.manager.find_required_libraries()
-            self.manager.install_libraries(libraries=required_libraries, fail_early=False)
+            libraries_installed = self.manager.install_libraries(libraries=required_libraries, fail_early=False)
             self.manager.cleanup_libraries(required_libraries=required_libraries)
             self.notification.refresh_libraries(self.manager)
 
@@ -477,17 +526,14 @@ class PackageTaskRunner(PackageDisabler):
                     message = 'All {}packages successfully installed'.format(package_kind)
                 else:
                     message = 'Package {} successfully installed'.format(tasks[0].package_name)
-                console_write(message)
             else:
-                message = (
-                    '{} of {} {}packages successfully installed. '
-                    'Restart Sublime Text to attempt to install the remaining ones.'
-                    .format(num_success, num_packages, package_kind)
-                )
-                console_write(message)
+                message = '{} of {} {}packages successfully installed.'.format(
+                    num_success, num_packages, package_kind)
+                # restarting doesn't help, while the connection is broken
+                if not self.manager.download_failures.is_network_failure:
+                    message += ' Restart Sublime Text to attempt to install the remaining ones.'
 
-            if progress:
-                progress.finish(message)
+            self._report_tasks_result(message, libraries_installed, progress, unattended)
 
         finally:
             time.sleep(0.7)
@@ -556,6 +602,7 @@ class PackageTaskRunner(PackageDisabler):
         self.disable_packages(disable_packages)
         time.sleep(0.7)
 
+        self.manager.download_failures.clear()
         num_success = 0
         num_deferred = 0
 
@@ -578,7 +625,7 @@ class PackageTaskRunner(PackageDisabler):
                         disable_packages[self.UPGRADE].discard(package)
 
             required_libraries = self.manager.find_required_libraries()
-            self.manager.install_libraries(libraries=required_libraries, fail_early=False)
+            libraries_installed = self.manager.install_libraries(libraries=required_libraries, fail_early=False)
             self.manager.cleanup_libraries(required_libraries=required_libraries)
             self.notification.refresh_libraries(self.manager)
 
@@ -587,17 +634,14 @@ class PackageTaskRunner(PackageDisabler):
                     message = 'All packages successfully upgraded'
                 else:
                     message = 'Package {} successfully upgraded'.format(tasks[0].package_name)
-                console_write(message)
             else:
                 message = '{} of {} packages successfully upgraded. '.format(num_success, num_packages)
                 if num_deferred:
                     message += 'Restart Sublime Text to attempt to upgrade the remaining ones.'
                 else:
                     message += 'See console for details.'
-                console_write(message)
 
-            if progress:
-                progress.finish(message)
+            self._report_tasks_result(message, libraries_installed, progress, unattended)
 
         finally:
             time.sleep(0.7)

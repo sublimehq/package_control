@@ -1,7 +1,7 @@
 import time
 from unittest import mock
 
-from .. import automatic_upgrader, package_tasks
+from .. import automatic_upgrader, show_error
 from ..library import Library, list_all
 from ..operation_lock import OperationLock
 from ..package_tasks import PackageTaskRunner
@@ -112,7 +112,7 @@ class RunTasksTests(SandboxTestCase):
         super().setUp()
         self.patch(time, 'sleep', lambda seconds: None)
         self.show_message = mock.Mock()
-        self.patch(package_tasks, 'show_message', self.show_message)
+        self.patch(show_error, 'show_message', self.show_message)
         self.progress = mock.Mock()
         self.disabled = {}
 

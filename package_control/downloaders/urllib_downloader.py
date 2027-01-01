@@ -21,7 +21,7 @@ from ..text import REDACTED, redact
 from .basic_auth_downloader import BasicAuthDownloader, strip_credentials
 from .caching_downloader import CachingDownloader
 from .decoding_downloader import DecodingDownloader
-from .downloader_exception import DownloaderException
+from .downloader_exception import DownloaderException, NetworkException
 from .limiting_downloader import LimitingDownloader
 
 
@@ -90,6 +90,8 @@ class UrlLibDownloader(DecodingDownloader, LimitingDownloader, CachingDownloader
         debug = self.settings.get('debug')
         tried = tries
         error_string = None
+        error_class = NetworkException
+        reason = None
         while tries > 0:
             tries -= 1
             try:
@@ -171,12 +173,16 @@ class UrlLibDownloader(DecodingDownloader, LimitingDownloader, CachingDownloader
                     ''',
                     (error_message, str(e.code), url)
                 )
+                # a proxy, which requires authentication, prevents any connection
+                if e.code != 407:
+                    error_class = DownloaderException
 
             except (URLError) as e:
 
                 # Bitbucket and Github timeout a decent amount
                 if str(e.reason) == 'The read operation timed out' \
                         or str(e.reason) == 'timed out':
+                    reason = e.reason
                     if tries and debug:
                         console_write(
                             '''
@@ -193,7 +199,8 @@ class UrlLibDownloader(DecodingDownloader, LimitingDownloader, CachingDownloader
                     (error_message, str(e.reason), url)
                 )
 
-            except (ConnectionError):
+            except (ConnectionError) as e:
+                reason = e
                 # Handle broken pipes/reset connections by creating a new opener, and
                 # thus getting new handlers and a new connection
                 if debug:
@@ -213,9 +220,11 @@ class UrlLibDownloader(DecodingDownloader, LimitingDownloader, CachingDownloader
 
         if error_string is None:
             plural = 's' if tried > 1 else ''
-            error_string = 'Unable to download %s after %d attempt%s' % (url, tried, plural)
+            error_string = '%s Unable to download %s after %d attempt%s' % (error_message, url, tried, plural)
+            if reason:
+                error_string += ': %s' % reason
 
-        raise DownloaderException(error_string)
+        raise error_class(error_string)
 
     def get_handlers(self):
         """

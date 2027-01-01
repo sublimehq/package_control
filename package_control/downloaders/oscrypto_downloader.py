@@ -16,7 +16,7 @@ from .basic_auth_downloader import BasicAuthDownloader
 from .caching_downloader import CachingDownloader
 from .decoding_downloader import DecodingDownloader
 from .download_size_limit import check_size
-from .downloader_exception import DownloaderException
+from .downloader_exception import DownloaderException, NetworkException
 from .limiting_downloader import LimitingDownloader
 from .oscrypto_downloader_exception import OscryptoDownloaderException
 
@@ -42,7 +42,7 @@ class ProxyConnection:
         while not data.endswith(marker):
             byte = self.socket.recv(1)
             if not byte:
-                raise OscryptoDownloaderException('Connection closed by proxy')
+                raise NetworkException('Connection closed by proxy')
             data += byte
         return data
 
@@ -121,6 +121,8 @@ class OscryptoDownloader(DecodingDownloader, LimitingDownloader, CachingDownload
         debug = self.debug
         tried = tries
         error_string = None
+        error_class = NetworkException
+        reason = None
         while tries > 0:
             tries -= 1
             try:
@@ -196,6 +198,9 @@ class OscryptoDownloader(DecodingDownloader, LimitingDownloader, CachingDownload
                         ''',
                         (error_message, code, url)
                     )
+                    # a proxy, which requires authentication, prevents any connection
+                    if code != 407:
+                        error_class = DownloaderException
 
                 else:
                     return self.cache_result('get', url, code, resp_headers, data)
@@ -232,7 +237,8 @@ class OscryptoDownloader(DecodingDownloader, LimitingDownloader, CachingDownload
                     (error_message, str(e), url)
                 )
 
-            except (socket.error):
+            except (socket.error) as e:
+                reason = e
                 # Handle broken pipes/reset connections by creating a new opener, and
                 # thus getting new handlers and a new connection
                 if debug:
@@ -261,9 +267,11 @@ class OscryptoDownloader(DecodingDownloader, LimitingDownloader, CachingDownload
 
         if error_string is None:
             plural = 's' if tried > 1 else ''
-            error_string = 'Unable to download %s after %d attempt%s' % (url, tried, plural)
+            error_string = '%s Unable to download %s after %d attempt%s' % (error_message, url, tried, plural)
+            if reason:
+                error_string += ': %s' % reason
 
-        raise DownloaderException(error_string)
+        raise error_class(error_string)
 
     def setup_connection(self, url, timeout):
         """
@@ -546,10 +554,10 @@ class OscryptoDownloader(DecodingDownloader, LimitingDownloader, CachingDownload
                     check_size(len(data) + chunk_length)
                     data += self.socket.read_exactly(chunk_length)
                     if self.socket.read_exactly(2) != b'\r\n':
-                        raise OscryptoDownloaderException('Unable to parse chunk newline')
+                        raise NetworkException('Unable to parse chunk newline')
                 else:
                     self.close()
-                    raise OscryptoDownloaderException('Unable to parse chunk length')
+                    raise NetworkException('Unable to parse chunk length')
         else:
             content_length = self.parse_content_length(resp_headers)
             if content_length is not None:
@@ -639,7 +647,7 @@ class OscryptoDownloader(DecodingDownloader, LimitingDownloader, CachingDownload
         self.write_request('CONNECT %s:%d HTTP/1.1' % self.url_info, req_headers)
         response = self.read_headers()
         if not response:
-            raise OscryptoDownloaderException('Unable to parse response headers')
+            raise NetworkException('Unable to parse response headers')
         version, code, message, resp_headers = response
 
         # According to RFC 7230, there must be no content in the
@@ -662,7 +670,7 @@ class OscryptoDownloader(DecodingDownloader, LimitingDownloader, CachingDownload
 
         if code != 200:
             self.close()
-            raise OscryptoDownloaderException("Tunnel connection failed: %d %s" % (code, message))
+            raise NetworkException("Tunnel connection failed: %d %s" % (code, message))
 
     def supports_ssl(self):
         """

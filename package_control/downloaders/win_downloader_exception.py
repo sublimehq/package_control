@@ -1,7 +1,7 @@
-from .downloader_exception import DownloaderException
+from .downloader_exception import NetworkException
 
 
-class WinDownloaderException(DownloaderException):
+class WinDownloaderException(NetworkException):
 
     """
     If the WinInetDownloader ran into a windows-specific error. The means we

@@ -5,7 +5,9 @@ from . import __version__, library
 from .cache import get_cache, set_cache
 from .console_write import console_write
 from .download_manager import is_download_allowed, update_url
+from .downloaders.downloader_exception import NetworkException
 from .downloaders.rate_limit_exception import RateLimitException, RateLimitSkipException
+from .failures import Failures, failure_message
 from .package_version import PackageVersion, version_sort
 from .providers import channel_provider_for, fetch_all, repo_provider_for
 from .providers.provider_exception import ProviderException
@@ -61,6 +63,7 @@ class PackageRegistry:
 
     __slots__ = [
         "default_channel_names",
+        "failures",
         "libraries",
         "lock",
         "packages",
@@ -77,6 +80,7 @@ class PackageRegistry:
         self.state = STATE_IDLE
         self.settings = settings
         self.default_channel_names = set()
+        self.failures = Failures()
         self.libraries = {}
         self.packages = {}
         self.renamed_packages = {}
@@ -122,12 +126,7 @@ class PackageRegistry:
         """
 
         for url, exc in failed_sources.items():
-            message = str(exc)
-            # rate limits affect many URLs, one message per domain is enough
-            if not isinstance(exc, (RateLimitException, RateLimitSkipException)) and str(url) not in message:
-                message = "{}: {}".format(url, message)
-
-            self._report_once(message)
+            self._report_once(failure_message(url, exc))
 
     def _report_unresolvable(self, kind, names, broken_records):
         """
@@ -345,11 +344,23 @@ class PackageRegistry:
             self._report_unresolvable("packages", unresolvable_packages - set(supported_packages), broken_packages)
             self._report_unresolvable("libraries", unresolvable_libraries - set(supported_libraries), broken_libraries)
 
+        # Keep reasons of missing information to report them to the user
+        failures = Failures(failed_sources)
+        for names, supported, broken in (
+            (unresolvable_packages, supported_packages, broken_packages),
+            (unresolvable_libraries, supported_libraries, broken_libraries),
+        ):
+            for name in names - set(supported):
+                # others are problems of the record, not of retrieving it
+                if isinstance(broken[name], (NetworkException, RateLimitException, RateLimitSkipException)):
+                    failures[name] = broken[name]
+
         # providers are in ascending order of priority
         repositories = [url for provider in reversed(providers) for url in provider.get_repositories()]
 
         # apply results
         self.default_channel_names = default_channel_names
+        self.failures = failures
         self.unavailable_libraries = unavailable_libraries
         self.unavailable_packages = unavailable_packages
         self.renamed_packages = renamed_packages

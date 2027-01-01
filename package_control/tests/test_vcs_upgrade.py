@@ -7,6 +7,7 @@ from unittest import mock
 
 from .. import package_cleanup, package_manager, sys_path
 from ..cache import get_cache, set_cache
+from ..failures import Failures
 from ..operation_lock import OperationLock
 from ..package_cleanup import PackageCleanup
 from ..package_manager import PackageManager
@@ -92,6 +93,8 @@ class VcsPackageTests(unittest.TestCase):
         manager.registry = mock.Mock()
         manager.registry.get_package.return_value = PACKAGE
         manager.registry.get_package_names.return_value = {"a"}
+        manager.registry.failures = Failures()
+        manager.download_failures = Failures()
         manager.list_packages = lambda: {"a"}
         manager.get_metadata = lambda name: {"version": "1.0.0"}
         manager.instantiate_upgrader = lambda name: mock.Mock(cli_name="git", run=lambda: pull_result)
