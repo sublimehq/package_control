@@ -90,6 +90,29 @@ def version_match_prefix(version, filter_prefix):
     return None
 
 
+def parse_version(version, version_class=PackageVersion):
+    """
+    Parse a version read from a file, which may contain anything
+
+    :param version:
+        The value to parse
+
+    :param version_class:
+        The class or function to create the version object with
+
+    :return:
+        The version object or ``None``, if it is not a valid version
+    """
+
+    if not isinstance(version, str):
+        return None
+
+    try:
+        return version_class(version)
+    except ValueError:
+        return None
+
+
 def version_sort(sortable, *fields, **kwargs):
     """
     Sorts a list that is a list of versions, or dicts with a 'version' key.

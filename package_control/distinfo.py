@@ -405,7 +405,7 @@ class DistInfoDir:
         try:
             with open(self.abs_path("INSTALLER"), "r", encoding="utf-8") as fobj:
                 return fobj.readline().strip()
-        except FileNotFoundError:
+        except (FileNotFoundError, ValueError):
             return ""
 
     def write_installer(self):

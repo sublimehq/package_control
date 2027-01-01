@@ -11,7 +11,7 @@ from .console_write import console_write
 from .operation_lock import exclusive, operation_lock
 from .package_disabler import PackageDisabler
 from .package_manager import PackageManager
-from .package_version import PackageVersion
+from .package_version import PackageVersion, parse_version
 from .show_error import show_message
 from .update_notification import update_notification
 
@@ -607,8 +607,7 @@ class PackageTaskRunner(PackageDisabler):
             The ``PackageVersion`` of an installed package or ``None``, if not available.
         """
 
-        version = self.manager.get_metadata(package_name).get('version')
-        return PackageVersion(version) if version and isinstance(version, str) else None
+        return parse_version(self.manager.get_metadata(package_name).get('version'))
 
     def install_package(self, package_name, unattended=False):
         """

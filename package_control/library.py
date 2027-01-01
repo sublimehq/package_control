@@ -8,6 +8,7 @@ import sublime
 
 from . import distinfo, sys_path
 from .clear_directory import delete_directory
+from .console_write import console_write
 
 BUILTIN_LIBRARIES = {
     "3.3": {},
@@ -155,6 +156,24 @@ class InstalledLibrary(Library):
         return self.dist_info.read_installer() == self.dist_info.generate_installer().strip()
 
 
+# errors raised by ``InstalledLibrary()`` due to a missing or broken "METADATA"
+METADATA_ERRORS = (FileNotFoundError, KeyError, ValueError)
+
+
+def _add_installed(libraries, install_root, dist_info_dir, python_version):
+    """
+    Add an ``InstalledLibrary`` to a set, unless its "METADATA" can't be read
+
+    A broken one is treated like a missing one, so it is installed again, if it
+    is required.
+    """
+
+    try:
+        libraries.add(InstalledLibrary(install_root, dist_info_dir, python_version))
+    except METADATA_ERRORS as e:
+        console_write('Ignoring broken library "%s": %r', (os.path.join(install_root, dist_info_dir), e))
+
+
 def list_all():
     """
     List all dependencies installed
@@ -171,7 +190,7 @@ def list_all():
             record_path = os.path.join(install_root, fname, "RECORD")
             if not os.path.isfile(record_path):
                 continue
-            out.add(InstalledLibrary(install_root, fname, python_version))
+            _add_installed(out, install_root, fname, python_version)
 
     return out
 
@@ -194,11 +213,10 @@ def list_unmanaged():
                 continue
 
             # We ignore what we've installed since we want unmanaged libraries
-            with open(installer_path, "r", encoding="utf-8") as f:
-                if f.read().strip().startswith("Package Control"):
-                    continue
+            if distinfo.DistInfoDir(install_root, fname).read_installer().startswith("Package Control"):
+                continue
 
-            out.add(InstalledLibrary(install_root, fname, python_version))
+            _add_installed(out, install_root, fname, python_version)
 
     return out
 
@@ -222,9 +240,9 @@ def find_installed(lib):
         if pattern.match(fname):
             try:
                 return InstalledLibrary(install_root, fname, lib.python_version)
-            except (FileNotFoundError, KeyError):
+            except METADATA_ERRORS:
                 # remove malformed dist-info dir to enforce library re-installation
-                #   METADATA missing or does not contain "name"
+                #   METADATA missing, not readable or does not contain "name"
                 delete_directory(os.path.join(install_root, fname))
                 break
 

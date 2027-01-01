@@ -2,6 +2,7 @@ import base64
 import hashlib
 import os
 import unittest
+from unittest import mock
 
 import sublime
 
@@ -140,6 +141,26 @@ class InstalledLibraryTests(LibraryTestCase):
             self.assertIsNotNone(library.find_installed(Library('bar', PYTHON)), path)
 
 
+class BrokenLibraryTests(LibraryTestCase):
+    def test_libraries_with_broken_metadata_are_not_listed(self):
+        self.add_library('good', '1.0.0', {'good.py': ''})
+        for number, metadata in enumerate((None, 'Version: 1.0.0\n', b'Name: \xff\n')):
+            for installer in ('Package Control\n', 'pip\n'):
+                root = 'bad{}{}-1.0.0.dist-info/'.format(number, installer[0])
+                files = {root + 'RECORD': '', root + 'INSTALLER': installer}
+                if metadata is not None:
+                    files[root + 'METADATA'] = metadata
+                add_files(self.lib_dir, files)
+        self.assertEqual({'good'}, self.names(library.list_all()))
+        self.assertEqual(set(), self.names(library.list_unmanaged()))
+
+    def test_undecodable_installer(self):
+        self.add_library('foo', '1.0.0', {'foo.py': ''}, installer=None)
+        add_files(self.lib_dir, {'foo-1.0.0.dist-info/INSTALLER': b'\xff'})
+        self.assertEqual({'foo'}, self.names(library.list_unmanaged()))
+        self.assertFalse(library.find_installed(self.foo).is_managed())
+
+
 class InstallLibraryTests(LibraryTestCase):
     def install(self, files, version='1.0.0', **release_info):
         self.downloads[URL.format(version)] = files if isinstance(files, bytes) else archive(files)
@@ -160,6 +181,38 @@ class InstallLibraryTests(LibraryTestCase):
         self.assertTrue(lib.is_managed())
         self.assertEqual(set(), lib.dist_info.verify_files()[1])
         self.assertIn('foo-1.0.0.dist-info/INSTALLER', [i.relative_path for i in lib.dist_info.read_record()])
+
+    def test_broken_metadata_of_installed_library(self):
+        for metadata in (
+            b'Name: \xff\n',
+            'Name: foo\n',
+            'Name: foo\nVersion: unknown\n',
+        ):
+            self.install(wheel('foo', '1.0.0', {'foo.py': 'old'}))
+            add_files(self.lib_dir, {'foo-1.0.0.dist-info/METADATA': metadata})
+            self.assertTrue(self.install(wheel('foo', '2.0.0', {'foo.py': 'new'}), version='2.0.0'), metadata)
+            self.assertEqual('2.0.0', self.installed_version(), metadata)
+            self.assertEqual(b'new', read_files(self.lib_dir)['foo.py'], metadata)
+            library.remove(library.find_installed(self.foo))
+
+    def test_unexpected_error_does_not_abort_other_libraries(self):
+        libraries = []
+        for name in ('bar', 'foo'):
+            self.downloads[URL.format(name)] = archive(wheel(name, '1.0.0', {name + '.py': ''}))
+            info = dict(release('1.0.0', OLD), url=URL.format(name))
+            libraries.append({'name': name, 'releases': [info]})
+        manager = self.manager(libraries=libraries)
+        extract = manager._extract_zip
+
+        def broken_bar(name, *args):
+            if name == 'bar':
+                raise RuntimeError('broken')
+            return extract(name, *args)
+
+        with mock.patch.object(manager, '_extract_zip', broken_bar):
+            required = {Library('bar', PYTHON), self.foo}
+            self.assertFalse(manager.install_libraries(required, fail_early=False))
+        self.assertEqual({'foo'}, self.names(library.list_all()))
 
     def test_redundant_path_components_are_dropped(self):
         files = {'./' + name: content for name, content in wheel('foo', '1.0.0', {'foo.py': 'code'}).items()}

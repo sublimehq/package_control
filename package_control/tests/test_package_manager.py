@@ -313,8 +313,7 @@ class InstallPackedPackageTests(InstallTestCase):
 
         content = archive({'other.py': '', 'plugin.py': 'content'})
         self.patch(zipfile.ZipFile, 'writestr', fail_to_write)
-        with self.assertRaises(OSError):
-            self.install(content)
+        self.assertIs(False, self.install(content))
         self.assertEqual(files, self.read_packed('a'))
         self.assertEqual(['a.sublime-package'], os.listdir(self.installed_packages_dir))
 
@@ -584,6 +583,21 @@ class PythonVersionTests(InstallTestCase):
         self.add_unpacked('b', {'.no-sublime-package': '', '.python-version': PYTHON}, version='1.0.0')
         self.install({'.no-sublime-package': ''}, name='b', python_versions=['3.3'])
         self.assertEqual(PYTHON, self.installed_python_version(self.read_unpacked('b')))
+
+    def test_invalid_version_of_archive(self):
+        for number, content in enumerate(('3.8.x', 'latest', b'\xff\xfe3')):
+            name = 'p{}'.format(number)
+            self.add_unpacked(name, {'.python-version': PYTHON}, version='1.0.0')
+            self.install({'plugin.py': '', '.python-version': content}, name=name)
+            expected = content if isinstance(content, bytes) else content.encode('utf-8')
+            self.assertEqual(expected, self.read_packed(name)['.python-version'])
+
+    def test_invalid_version_of_installed_package(self):
+        self.add_unpacked('a', {'.no-sublime-package': '', '.python-version': b'\xff'}, version='1.0.0')
+        self.install({'.no-sublime-package': ''})
+        self.add_packed('b', {}, version='not a version')
+        self.install({'messages.json': '{"2.0.0": "msg.txt"}', 'msg.txt': 'hi'}, name='b')
+        self.assertEqual('2.0.0', self.metadata(self.read_packed('b'))['version'])
 
     def test_get_python_version(self):
         manager = self.manager()
