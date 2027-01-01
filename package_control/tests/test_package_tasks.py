@@ -43,6 +43,14 @@ class CreateTasksTests(SandboxTestCase):
         self.assertEqual([('upgrade', 'Upgrade')], self.tasks(runner, actions, ignore_packages={'install'}))
         self.assertEqual([('install', 'install')], self.tasks(runner, actions, ignore_packages={'Upgrade'}))
 
+    def test_empty_filter_matches_nothing(self):
+        runner = self.runner()
+        runner.notification.pending = set()
+        actions = (runner.INSTALL, runner.OVERWRITE, runner.UPGRADE)
+        for empty in (set(), []):
+            self.assertEqual([], self.tasks(runner, actions, include_packages=empty))
+            self.assertEqual([], runner.find_updates(empty))
+
     def test_task_information(self):
         runner = self.runner()
         task, = runner.create_package_tasks([runner.UPGRADE])
@@ -333,6 +341,18 @@ class RunTasksTests(SandboxTestCase):
         self.assertEqual({'installed', 'missing', 'unmanaged'}, runner.manager.list_packages())
         self.assertEqual(['installed', 'missing'], self.pc_settings['installed_packages'])
         self.assert_enabled()
+
+    def test_nothing_to_install(self):
+        runner = self.runner(self.available('other', {}))
+        runner.install_packages([])
+        runner.upgrade_packages([])
+        self.assertEqual(set(), runner.manager.list_packages())
+
+    def test_satisfy_without_installed_packages(self):
+        self.pc_settings['installed_packages'] = []
+        runner = self.runner(self.available('other', {}))
+        runner.satisfy_packages()
+        self.assertEqual(set(), runner.manager.list_packages())
 
     def test_invalid_arguments(self):
         runner = self.runner()
