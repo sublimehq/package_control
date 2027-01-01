@@ -8,7 +8,7 @@ from ..ca_certs import get_ca_bundle_path
 from ..console_write import console_write
 from ..sys_path import shortpath
 from ..text import REDACTED, redact
-from .basic_auth_downloader import BasicAuthDownloader
+from .basic_auth_downloader import BasicAuthDownloader, strip_credentials
 from .caching_downloader import CachingDownloader
 from .cli_downloader import CliDownloader
 from .decoding_downloader import DecodingDownloader
@@ -117,7 +117,7 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
         secrets = []
 
         username, password = self.get_username_password(url)
-        if username and password:
+        if username and password is not None:
             secrets.extend([('user', username), ('password', password)])
             # wget would send the credentials to any redirect target asking for them
             command.append('--max-redirect=0')
@@ -155,11 +155,14 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
                   proxy_username: %s
                   proxy_password: %s
                 ''',
-                (redact(http_proxy), redact(https_proxy), proxy_username, proxy_password and REDACTED)
+                (
+                    redact(http_proxy, self.settings), redact(https_proxy, self.settings),
+                    proxy_username, proxy_password and REDACTED
+                )
             )
 
         # the URL must never be treated as an option
-        command.extend(['--', url])
+        command.extend(['--', strip_credentials(url)])
 
         if http_proxy:
             os.putenv('http_proxy', http_proxy)

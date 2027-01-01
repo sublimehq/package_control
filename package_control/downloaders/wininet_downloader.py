@@ -482,7 +482,7 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
                           proxy password: %s
                         ''',
                         (
-                            redact(self.proxy),
+                            redact(self.proxy, self.settings),
                             self.proxy_bypass,
                             self.proxy_username,
                             self.proxy_password and REDACTED

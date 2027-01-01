@@ -5,6 +5,20 @@ from textwrap import dedent
 REDACTED = '[redacted]'
 
 
+def redact_urls(string):
+    """
+    Removes credentials from URLs
+
+    :param string:
+        The text, which may contain URLs
+
+    :return:
+        The text without credentials
+    """
+
+    return re.sub(r'://[^/?#\s]*@', '://{}@'.format(REDACTED), string)
+
+
 def redact(string, settings=None):
     """
     Removes credentials from debug output
@@ -29,11 +43,16 @@ def redact(string, settings=None):
         r'\1 ' + REDACTED,
         string
     )
-    # credentials within URLs
-    string = re.sub(r'://[^/?#\s]*@', '://{}@'.format(REDACTED), string)
+    string = redact_urls(string)
 
     if settings:
         passwords = [settings.get('proxy_password')]
+        # proxies may be specified without scheme, which `redact_urls()` misses
+        for key in ('http_proxy', 'https_proxy'):
+            proxy = settings.get(key)
+            if isinstance(proxy, str):
+                userinfo = proxy.split('://', 1)[-1].split('/', 1)[0].rpartition('@')[0]
+                passwords.append(userinfo.partition(':')[2])
         basic_auth = settings.get('http_basic_auth')
         if isinstance(basic_auth, dict):
             passwords.extend(
