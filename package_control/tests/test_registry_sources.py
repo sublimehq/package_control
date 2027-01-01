@@ -214,6 +214,27 @@ class RegistrySourcesTests(SandboxTestCase):
         self.assertEqual({'a', 'b', 'c'}, self.names())
         self.assertEqual(3, len(self.requests))
 
+    def test_invalid_includes(self):
+        self.add_repository(REPOSITORY, package('a'), includes=[None, [], {}, 5, './b.json'])
+        self.add_repository('https://example.com/b.json', package('b'))
+        for debug in (False, True):
+            names = self.names(debug=debug, channels=['https://example.com/missing.json'])
+            self.assertEqual({'a', 'b'}, names, debug)
+
+    def test_library_homepage(self):
+        def library(name):
+            return dict(package(name, release('1.0.0', OLD)), homepage='https://example.org/' + name)
+
+        self.add_repository(REPOSITORY, libraries=[library('listed')])
+        self.downloads[CHANNEL] = json.dumps({
+            'schema_version': '4.0.0',
+            'repositories': ['https://example.org'],
+            'libraries_cache': {'https://example.org': [library('cached')]},
+        }).encode('utf-8')
+        registry = self.registry([CHANNEL], [REPOSITORY])
+        for name in ('listed', 'cached'):
+            self.assertEqual('https://example.org/' + name, registry.get_library(name)['homepage'])
+
     def test_broken_packages(self):
         self.add_repository(
             REPOSITORY,

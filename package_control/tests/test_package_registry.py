@@ -213,6 +213,7 @@ class PackageRegistryTests(unittesting.TestCase):
                     "description": "Beautiful Soup is a Python library for pulling data out of HTML and XML files - https://www.crummy.com/software/BeautifulSoup/",
                     "author": "jlegewie",
                     "issues": "https://github.com/jlegewie/sublime-beautifulsoup4/issues",
+                    "homepage": None,
                     "releases": [
                         {
                             "url": "https://codeload.github.com/jlegewie/sublime-beautifulsoup4/zip/bs4.zip",
@@ -231,6 +232,7 @@ class PackageRegistryTests(unittesting.TestCase):
                     "description": "Python enum module",
                     "author": "FichteFoll",
                     "issues": "https://github.com/packagecontrol/enum/issues",
+                    "homepage": None,
                     "releases": [
                         {
                             "url": "https://codeload.github.com/packagecontrol/enum/zip/enum.zip",
@@ -249,6 +251,7 @@ class PackageRegistryTests(unittesting.TestCase):
                     "description": "Python Jinja2 module",
                     "author": "FichteFoll",
                     "issues": "https://github.com/packagecontrol/jinja2/issues",
+                    "homepage": None,
                     "releases": [
                         {
                             "url": "https://codeload.github.com/packagecontrol/jinja2/zip/python-jinja2.zip",

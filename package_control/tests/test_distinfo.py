@@ -112,6 +112,13 @@ class DistinfoTests(unittest.TestCase):
                     f.read()
                 )
 
+    def test_distinfo_metadata_values_do_not_add_lines(self):
+        with tmp_dir() as d:
+            did = distinfo.DistInfoDir(d, 'testing-1.0.0.dist-info')
+            did.ensure_exists()
+            did.write_metadata("testing", "1.0.0", "a\rName: other", "http://example.com\nName: other")
+            self.assertEqual("testing", did.read_metadata()["name"])
+
     def test_distinfo_read_metadata(self):
         with tmp_dir() as d:
             did_name = 'testing-1.0.0.dist-info'
