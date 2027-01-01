@@ -124,8 +124,7 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
         for name, value in request_headers.items():
             command.extend(['--header', "%s: %s" % (name, value)])
 
-        secure_url_match = re.match(r'^https://([^/#?]+)', url)
-        if secure_url_match is not None:
+        if url[:8].lower() == 'https://':
             bundle_path = shortpath(get_ca_bundle_path(self.settings))
             command.extend(['--cacert', bundle_path])
             # don't follow redirects to unencrypted connections

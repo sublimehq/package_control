@@ -1,4 +1,6 @@
-from .. import downloaders
+from unittest import mock
+
+from .. import download_manager, downloaders
 from ..downloaders.binary_not_found_error import BinaryNotFoundError
 from ..downloaders.downloader_exception import DownloaderException
 from ._fakes import SandboxTestCase
@@ -50,6 +52,14 @@ class HttpsDowngradeTestsMixin:
         if not self.requests_target:
             self.assertEqual([], self.plain.requests)
 
+    def test_downgrade_of_upper_case_url(self):
+        with self.assertRaises(DownloaderException):
+            self.download('HTTPS' + self.secure.url[5:] + '/downgrade')
+        # fails, if the download didn't get as far as the redirect
+        self.assertEqual(['/downgrade'], [path for path, _ in self.secure.requests])
+        if not self.requests_target:
+            self.assertEqual([], self.plain.requests)
+
     def test_other_redirects(self):
         for url in (self.secure.url + '/redirect', self.plain.url + '/redirect'):
             self.assertEqual(b'content', self.download(url), url)
@@ -73,3 +83,28 @@ class CurlHttpsDowngradeTests(HttpsDowngradeTestsMixin, SandboxTestCase):
 class WgetHttpsDowngradeTests(HttpsDowngradeTestsMixin, SandboxTestCase):
     downloader_class = downloaders.WgetDownloader
     requests_target = True
+
+
+class DownloadManagerHttpsTests(SandboxTestCase):
+
+    def test_upper_case_url_requires_ssl_support(self):
+        class PlaintextDownloader:
+            def __init__(self, settings):
+                pass
+
+            def supports_ssl(self):
+                return False
+
+            def supports_plaintext(self):
+                return True
+
+            def download(self, url, error_message, timeout, tries):
+                return b''
+
+        self.patch(download_manager, 'show_error', lambda message: None)
+        manager = download_manager.DownloadManager({'downloader_precedence': {
+            platform: ['urllib'] for platform in ('windows', 'osx', 'linux')
+        }})
+        with mock.patch.dict(download_manager.DOWNLOADERS, {'urllib': PlaintextDownloader}):
+            with self.assertRaises(DownloaderException):
+                manager.fetch('HTTPS://example.com/', '')

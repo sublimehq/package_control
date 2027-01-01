@@ -125,8 +125,8 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
         for name, value in request_headers.items():
             command.extend(['--header', "%s: %s" % (name, value)])
 
-        secure_url_match = re.match(r'^https://([^/#?]+)', url)
-        if secure_url_match is not None:
+        secure_url = url[:8].lower() == 'https://'
+        if secure_url:
             bundle_path = shortpath(get_ca_bundle_path(self.settings))
             command.append('--ca-certificate=' + bundle_path)
 
@@ -185,7 +185,7 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
 
                 general, headers = self.parse_output(True)
                 # wget can't be told not to follow such redirects, so discard the result
-                if secure_url_match and re.search(r'(?:^|, )(?:http|ftp):', headers.get('location', ''), re.I):
+                if secure_url and re.search(r'(?:^|, )(?:http|ftp):', headers.get('location', ''), re.I):
                     raise DownloaderException(
                         '%s Refusing redirect to unencrypted connection downloading %s.' % (error_message, url)
                     )

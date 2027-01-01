@@ -28,5 +28,7 @@ class SafeRedirectHandler(HTTPRedirectHandler):
         if new_req is not None:
             # urllib copies all headers of the original request
             new_req.headers.pop('Authorization', None)
+            # the proxy handlers add it again, if the target is reached via a proxy
+            new_req.headers.pop('Proxy-authorization', None)
             new_req.headers.update(self.build_auth_header(new_req.get_full_url()))
         return new_req
