@@ -205,9 +205,11 @@ def parse_session_info(server_handshake_bytes, client_handshake_bytes):
             extensions_length_start = compression_start + 1
             extensions_data = message_data[extensions_length_start:]
             for extension_type, extension_data in _parse_hello_extensions(extensions_data):
-                if extension_type == 35:
+                # TLS 1.3 announces itself by the "supported_versions" extension
+                if extension_type == 43 and extension_data == b'\x03\x04':
+                    protocol = "TLSv1.3"
+                elif extension_type == 35:
                     session_ticket = "new"
-                    break
             break
 
     for record_type, _, record_data in parse_tls_records(client_handshake_bytes):
@@ -247,6 +249,12 @@ def parse_session_info(server_handshake_bytes, client_handshake_bytes):
                 session_id = "new"
             else:
                 session_id = "reused"
+
+    # TLS 1.3 only echoes the client's session id and sends tickets after the
+    # handshake
+    if protocol == "TLSv1.3":
+        session_id = None
+        session_ticket = None
 
     return {
         "protocol": protocol,

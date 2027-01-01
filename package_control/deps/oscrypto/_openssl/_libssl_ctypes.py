@@ -1,7 +1,7 @@
 # coding: utf-8
 from __future__ import unicode_literals, division, absolute_import, print_function
 
-from ctypes import CDLL, CFUNCTYPE, POINTER, c_void_p, c_char_p, c_int, c_size_t, c_long
+from ctypes import CDLL, CFUNCTYPE, POINTER, c_void_p, c_char_p, c_int, c_size_t, c_long, c_ulong, c_uint64
 
 from .. import _backend_config
 from .._ffi import FFIEngineError, get_library
@@ -156,6 +156,15 @@ try:
         c_void_p
     ]
     libssl.SSL_CTX_ctrl.restype = c_long
+
+    # A macro calling SSL_CTX_ctrl() before OpenSSL 1.1.0
+    if libcrypto_version_info >= (1, 1):
+        options_type = c_uint64 if libcrypto_version_info >= (3, ) else c_ulong
+        libssl.SSL_CTX_set_options.argtypes = [
+            P_SSL_CTX,
+            options_type
+        ]
+        libssl.SSL_CTX_set_options.restype = options_type
 
     libssl.SSL_CTX_free.argtypes = [
         P_SSL_CTX
