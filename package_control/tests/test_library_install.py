@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import os
+import shutil
 import unittest
 from unittest import mock
 
@@ -233,6 +234,48 @@ class InstallLibraryTests(LibraryTestCase):
             required = {Library('bar', PYTHON), self.foo}
             self.assertFalse(manager.install_libraries(required, fail_early=False))
         self.assertEqual({'foo'}, self.names(library.list_all()))
+
+    def test_record_without_final_newline_or_with_blank_lines(self):
+        for number, change in enumerate((str.rstrip, lambda record: record + '\n')):
+            files = wheel('foo', '1.0.0', {'foo.py': 'old'})
+            files['foo-1.0.0.dist-info/RECORD'] = change(files['foo-1.0.0.dist-info/RECORD'])
+            self.assertTrue(self.install(files), number)
+            self.assertTrue(self.install(wheel('foo', '2.0.0', {'foo.py': 'new'}), version='2.0.0'), number)
+            self.assertEqual(b'new', read_files(self.lib_dir)['foo.py'], number)
+            library.remove(library.find_installed(self.foo))
+            self.assertEqual({}, read_files(self.lib_dir), number)
+
+    def test_broken_record_of_installed_library(self):
+        for record in ('', 'foo.py\n'):
+            self.install(wheel('foo', '1.0.0', {'foo.py': 'old'}))
+            add_files(self.lib_dir, {'foo-1.0.0.dist-info/RECORD': record})
+            self.assertTrue(self.install(wheel('foo', '2.0.0', {'foo.py': 'new'}), version='2.0.0'), record)
+            files = read_files(self.lib_dir)
+            self.assertEqual(b'new', files['foo.py'], record)
+            self.assertNotIn('foo-1.0.0.dist-info/METADATA', files, record)
+            library.remove(library.find_installed(self.foo))
+
+    def test_failed_extraction_keeps_installed_library(self):
+        self.assertTrue(self.install(wheel('foo', '1.0.0', {'foo.py': 'old'})))
+        files = read_files(self.lib_dir)
+        with mock.patch.object(shutil, 'copyfileobj', side_effect=OSError(28, 'No space left on device')):
+            self.assertFalse(self.install(wheel('foo', '2.0.0', {'foo.py': 'new'}), version='2.0.0'))
+        self.assertEqual(files, read_files(self.lib_dir))
+
+    def test_interrupted_installation_is_repeated(self):
+        move = shutil.move
+
+        def fail_for_module(source, destination):
+            if source.endswith('module.py'):
+                raise OSError(28, 'No space left on device')
+            return move(source, destination)
+
+        files = wheel('foo', '1.0.0', {'module.py': 'code', 'another.py': ''})
+        with mock.patch.object(shutil, 'move', fail_for_module):
+            self.assertFalse(self.install(files))
+        self.assertEqual(set(), library.list_all())
+        self.assertTrue(self.install(files))
+        self.assertEqual(b'code', read_files(self.lib_dir)['module.py'])
 
     def test_redundant_path_components_are_dropped(self):
         files = {'./' + name: content for name, content in wheel('foo', '1.0.0', {'foo.py': 'code'}).items()}

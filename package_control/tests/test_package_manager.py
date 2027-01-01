@@ -6,6 +6,7 @@ import os
 import shutil
 import struct
 import unittest
+from unittest import mock
 import warnings
 import zipfile
 
@@ -363,30 +364,78 @@ class InstallUnpackedPackageTests(InstallTestCase):
         self.assertIs(False, self.install({'.no-sublime-package': '', 'user.txt': ''}))
         self.assertEqual(files, self.read_unpacked('a'))
 
-    def test_failed_extraction_is_deferred(self):
+    def test_failed_extraction_keeps_installed_version(self):
+        makedirs = os.makedirs
+
+        def fail_for_sub(path, **kwargs):
+            if path.endswith('sub'):
+                fail()
+            makedirs(path, **kwargs)
+
         self.add_unpacked('a', {'old.py': ''}, version='1.0.0')
-        self.patch(shutil, 'copyfileobj', fail)
-        self.assertIsNone(self.install({'.no-sublime-package': '', 'new.py': ''}))
         files = self.read_unpacked('a')
-        self.assertEqual({'package-control.reinstall', 'package-metadata.json'}, set(files))
-        self.assertEqual({'name': 'a', 'version': '1.0.0'}, self.metadata(files))
-        self.assertIn('a/old.py', self.backups())
+        for owner, name, function in ((shutil, 'copyfileobj', fail), (os, 'makedirs', fail_for_sub)):
+            with mock.patch.object(owner, name, function):
+                self.assertIs(False, self.install({'.no-sublime-package': '', 'sub/new.py': ''}), name)
+                self.assertIs(False, self.install({'.no-sublime-package': '', 'sub/new.py': ''}, name='b'), name)
+            self.assertEqual(files, self.read_unpacked('a'), name)
+            self.assertEqual(['a'], os.listdir(self.packages_dir), name)
 
-        # there's no previous version to remember
-        self.assertIsNone(self.install({'.no-sublime-package': '', 'new.py': ''}, name='b'))
-        self.assertEqual({'package-control.reinstall': b''}, self.read_unpacked('b'))
+    def test_failure_after_extraction_keeps_installed_version(self):
+        self.add_unpacked('a', {'old.py': ''}, version='1.0.0')
+        files = self.read_unpacked('a')
+        self.patch(json, 'dump', fail)
+        self.assertIs(False, self.install({'.no-sublime-package': '', 'new.py': ''}))
+        self.assertEqual(files, self.read_unpacked('a'))
 
-    def test_failed_extraction_of_renamed_package_is_deferred(self):
+    def test_installed_version_is_copied_back(self):
+        self.add_unpacked('a', {'old.py': ''}, version='1.0.0')
+        files = self.read_unpacked('a')
+        backup = os.path.join(self.data_dir, 'Backup')
+        rename = os.rename
+        self.patch(os, 'rename', lambda src, dst: fail() if src.startswith(backup) else rename(src, dst))
+        with mock.patch.object(json, 'dump', fail):
+            self.assertIs(False, self.install({'.no-sublime-package': '', 'new.py': ''}))
+        self.assertEqual(files, self.read_unpacked('a'))
+
+    def test_deferred_upgrade_of_locked_package(self):
         self.pc_settings['installed_packages'] = ['old']
         self.add_unpacked('old', {}, version='1.0.0')
         self.downloads[URL] = archive({'.no-sublime-package': '', 'new.py': ''})
         manager = self.manager([package('new', release('2.0.0', OLD))])
         manager.registry.packages['old'] = manager.registry.packages['new']
-        self.patch(shutil, 'copyfileobj', fail)
+        self.lock_directory('new')
         self.assertIsNone(manager.install_package('old'))
         self.assertEqual({'name': 'new', 'version': '1.0.0'}, self.metadata(self.read_unpacked('new')))
         self.assertEqual({'new'}, manager.list_packages())
         # must not be removed as orphaned package at next start
+        self.assertEqual(['new'], self.pc_settings['installed_packages'])
+
+    def test_failure_while_writing_archive_does_not_rename_package(self):
+        self.pc_settings['installed_packages'] = ['old']
+        self.add_unpacked('old', {'old.py': ''}, version='1.0.0')
+        self.downloads[URL] = archive({'new.py': ''})
+        manager = self.manager([package('new', release('2.0.0', OLD))])
+        manager.registry.packages['old'] = manager.registry.packages['new']
+        files = self.read_unpacked('old')
+        with mock.patch.object(zipfile.ZipFile, 'writestr', fail):
+            self.assertIs(False, manager.install_package('old'))
+        self.assertEqual(files, self.read_unpacked('old'))
+        self.assertEqual(['old'], os.listdir(self.packages_dir))
+        self.assertEqual([], os.listdir(self.installed_packages_dir))
+        self.assertEqual(['old'], self.pc_settings['installed_packages'])
+
+    def test_renamed_package_stays_managed_if_upgrade_fails(self):
+        self.pc_settings['installed_packages'] = ['old']
+        self.add_unpacked('old', {'old.py': ''}, version='1.0.0')
+        self.downloads[URL] = archive({'.no-sublime-package': '', 'new.py': ''})
+        manager = self.manager([package('new', release('2.0.0', OLD))])
+        manager.registry.packages['old'] = manager.registry.packages['new']
+        with mock.patch.object(shutil, 'copyfileobj', fail):
+            self.assertIs(False, manager.install_package('old'))
+        files = self.read_unpacked('new')
+        self.assertEqual({'old.py', 'package-metadata.json'}, set(files))
+        self.assertEqual({'name': 'new', 'version': '1.0.0'}, self.metadata(files))
         self.assertEqual(['new'], self.pc_settings['installed_packages'])
 
     def test_new_version_is_not_mixed_with_leftovers(self):
