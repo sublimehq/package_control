@@ -1,4 +1,5 @@
 import ntpath
+import os
 import sys
 import types
 import unittest
@@ -95,3 +96,35 @@ class WindowsPathTests(unittest.TestCase):
     )
     def shortpath(self, input, result):
         self.assertEqual(windows_function("shortpath")(input), result)
+
+
+class SafeJoinTests(unittest.TestCase):
+
+    """
+    Paths of untrusted sources must not leave their base folder
+    """
+
+    def test_relative_paths(self):
+        for path, parts in (
+            ('a', ['a']),
+            ('a/b', ['a', 'b']),
+            ('a\\b', ['a', 'b']),
+            ('./a//./b/', ['a', 'b']),
+            ('.hidden/a..b', ['.hidden', 'a..b']),
+        ):
+            self.assertEqual(os.path.join('root', *parts), sys_path.safe_join('root', path), path)
+
+    def test_paths_leaving_base_folder(self):
+        for path in (
+            '', '.', './', '..', '../a', 'a/../b', 'a/..', 'a\\..\\b', 'a/.. /b', '.../a',
+            '/a', '\\a', '//host/a', 'C:', 'C:/a', 'C:\\a', 'a/C:/b', 'a\0',
+        ):
+            with self.assertRaises(ValueError, msg=path):
+                sys_path.safe_join('root', path)
+
+    def test_child_paths(self):
+        for name in ('a', 'a.b', '.a', 'a b', 'a.'):
+            self.assertEqual(os.path.join('root', name), sys_path.child_path('root', name), name)
+        for name in ('', '.', '..', 'a/b', '/a', '../a', 'a\0'):
+            with self.assertRaises(ValueError, msg=name):
+                sys_path.child_path('root', name)

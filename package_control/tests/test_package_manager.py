@@ -519,9 +519,19 @@ class RejectPackageTests(InstallTestCase):
         for name in (
             '', '.', '..', 'a.', 'a ', 'User', 'user', 'USER', 'User.', 'package control', 'PACKAGE CONTROL',
             'CON', 'con', 'Aux.py', 'nul .txt', 'COM1', 'lpt9',
+            # refers to "User" on case insensitive filesystems
+            'U\u017fer',
         ):
             self.assert_rejected({'.no-sublime-package': '', 'Preferences.sublime-settings': ''}, name=name)
         self.assertEqual([], self.requests)
+
+    def test_public_methods_refuse_names_referring_to_other_folders(self):
+        manager = self.manager()
+        files = read_files(self.data_dir)
+        for name in ('', '.', '..', '../a'):
+            for method in (manager.install_package, manager.remove_package, manager.delete_package):
+                self.assertIs(False, method(name), name)
+        self.assertEqual(files, read_files(self.data_dir))
 
     def test_similar_names_are_not_reserved(self):
         for name in ('Package Control', 'Default', 'Users', 'Console', 'com.example', 'nul-x', '.NET', 'a.b'):

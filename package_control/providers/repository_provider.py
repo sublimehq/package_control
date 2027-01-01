@@ -2,6 +2,7 @@ import json
 from urllib.parse import unquote, urlparse
 
 from ..download_manager import http_get, is_local_url, resolve_url, update_url
+from ..package_io import is_valid_file_name
 from .base_provider import BaseProvider
 from .provider_exception import (
     InvalidPackageNameException,
@@ -341,7 +342,7 @@ class RepositoryProvider(BaseProvider):
             self.broken_libraries["unknown-{}".format(id)] = exc
             return None
 
-        if not isinstance(lib["name"], str) or any(c in lib["name"] for c in '/\\:*?"<>|'):
+        if not is_valid_file_name(lib["name"]):
             self.broken_libraries[str(lib["name"])] = InvalidPackageNameException(lib["name"])
             return None
 
@@ -511,7 +512,7 @@ class RepositoryProvider(BaseProvider):
                 # unable to resolve package name, skip it
                 return None
 
-        if not isinstance(pkg["name"], str) or any(c in pkg["name"] for c in '/\\:*?"<>|'):
+        if not is_valid_file_name(pkg["name"]):
             self.broken_packages[str(pkg["name"])] = InvalidPackageNameException(pkg["name"])
             return None
 

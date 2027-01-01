@@ -30,6 +30,7 @@ from .package_io import (
     get_package_cache_dir,
     get_package_dir,
     get_package_module_cache_dir,
+    is_valid_file_name,
     is_valid_package_name,
     list_sublime_package_dirs,
     list_sublime_package_files,
@@ -894,7 +895,6 @@ class PackageManager:
 
         sep = '/'
         curdir = '.'
-        unsafe = ('../', ':/', '..\\', ':\\')
 
         split_paths = []
 
@@ -915,7 +915,9 @@ class PackageManager:
                 continue
 
             # Make sure there are no paths that look like security vulnerabilities
-            if path[0] == '/' or any(p in path for p in unsafe):
+            try:
+                sys_path.split_path(path)
+            except ValueError:
                 console_write(
                     '''
                     The archive for "%s" contains files that may traverse outside
@@ -1098,6 +1100,11 @@ class PackageManager:
         """
 
         debug = self.settings.get('debug')
+
+        # the name may be requested by a package and is used to create folders
+        if not is_valid_file_name(lib.name):
+            console_write('The library "%s" can not be installed, as its name is invalid', lib.name)
+            return False
 
         installed_version = None
         installed_library = library.find_installed(lib)
@@ -1384,6 +1391,10 @@ class PackageManager:
                  ``False`` is also returned, if pulling changes of a VCS package
                  failed, no matter whether an overridden package was upgraded.
         """
+
+        if not sys_path.is_child_name(package_name):
+            console_write('The package "%s" can not be installed, as its name is invalid', package_name)
+            return False
 
         # Handle VCS packages first as those might not be registered
         # in one of the repositories or channels.
@@ -1985,6 +1996,10 @@ class PackageManager:
             and should not be re-enabled
         """
 
+        if not sys_path.is_child_name(package_name):
+            console_write('The package "%s" can not be removed, as its name is invalid', package_name)
+            return False
+
         was_listed = package_name in self.installed_packages()
         self.update_installed_packages(remove=package_name, persist=False)
 
@@ -2025,7 +2040,7 @@ class PackageManager:
         """
 
         # User package needs to be checked as it exists in Data/Packages/
-        if package_name.lower() == 'user':
+        if package_name.lower() == 'user' or not sys_path.is_child_name(package_name):
             console_write(
                 '''
                 The package "%s" can not be removed
@@ -2273,10 +2288,7 @@ class PackageManager:
             if message_path and isinstance(message_path, str):
                 # names must match exactly within archives
                 message_path = posixpath.normpath(message_path.replace('\\', '/'))
-                # must not refer to files outside of the package, by being absolute,
-                # beginning with a drive letter or a parent directory
-                if not re.match(r'/|[a-zA-Z]:|\.\.(/|$)', message_path):
-                    message = read_package_file(package_name, message_path, binary=True)
+                message = read_package_file(package_name, message_path, binary=True)
             if message is False:
                 raise FileNotFoundError(message_path)
             message = message.decode('utf-8', errors='replace').replace('\r\n', '\n').replace('\r', '\n')

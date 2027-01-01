@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 
 import sublime
@@ -335,6 +336,96 @@ def shortpath(path):
         if path.startswith(PREFIX):
             return path[len(PREFIX):]
     return path
+
+
+def split_path(path):
+    """
+    Split a relative path of an untrusted source into its components
+
+    Both separators are recognized on all platforms, as the path may have been
+    created on any of them.
+
+    :param path:
+        A relative path
+
+    :returns:
+        A list of components, without empty and "." ones
+
+    :raises:
+        ValueError, if the path is absolute or may refer to a parent directory
+    """
+    parts = re.split(r'[/\\]', path)
+    if len(parts) > 1 and not parts[0]:
+        raise ValueError('Absolute path: {!r}'.format(path))
+
+    parts = [part for part in parts if part not in ('', '.')]
+    for part in parts:
+        # Windows may ignore trailing dots and spaces, so ".. " is unsafe, too
+        if not part.rstrip('. ') or '\0' in part or re.match(r'[a-zA-Z]:\Z', part) or os.path.splitdrive(part)[0]:
+            raise ValueError('Unsafe path: {!r}'.format(path))
+
+    return parts
+
+
+def safe_join(root, path):
+    """
+    Join a folder and a relative path of an untrusted source
+
+    :param root:
+        The absolute path of the folder
+
+    :param path:
+        The relative path of a file or folder within ``root``
+
+    :returns:
+        An absolute path within ``root``
+
+    :raises:
+        ValueError, if the path doesn't refer to anything within ``root``
+    """
+    parts = split_path(path)
+    if not parts:
+        raise ValueError('Unsafe path: {!r}'.format(path))
+    return os.path.join(root, *parts)
+
+
+def is_child_name(name):
+    """
+    Whether a name refers to a direct child of whatever folder it is joined with
+
+    :param name:
+        A file or folder name
+
+    :returns:
+        A bool
+    """
+    return (
+        name not in ('', os.curdir, os.pardir)
+        and '\0' not in name
+        and os.path.basename(name) == name
+        and not os.path.splitdrive(name)[0]
+    )
+
+
+def child_path(root, name):
+    """
+    Join a folder and the name of one of its direct children
+
+    :param root:
+        The absolute path of the folder
+
+    :param name:
+        The name of a file or folder in ``root``
+
+    :returns:
+        An absolute path
+
+    :raises:
+        ValueError, if the name refers to anything else
+    """
+    if not is_child_name(name):
+        raise ValueError('Unsafe name: {!r}'.format(name))
+    return os.path.join(root, name)
 
 
 if PREFIX:

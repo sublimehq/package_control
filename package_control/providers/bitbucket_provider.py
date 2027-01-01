@@ -1,4 +1,5 @@
 from ..clients.bitbucket_client import BitBucketClient
+from ..package_io import is_valid_file_name
 from ..downloaders.downloader_exception import DownloaderException
 from .base_provider import BaseProvider
 from .provider_exception import (
@@ -70,7 +71,7 @@ class BitBucketProvider(BaseProvider):
 
             name = repo_info["name"]
             name = self.settings.get("package_name_map", {}).get(name, name)
-            if any(c in name for c in '/\\:*?"<>|'):
+            if not is_valid_file_name(name):
                 raise InvalidPackageNameException(name)
 
             self.packages[name] = {
