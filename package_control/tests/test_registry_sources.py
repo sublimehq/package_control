@@ -367,6 +367,17 @@ class RegistrySourcesTests(SandboxTestCase):
             self.assertEqual({'first', 'last'}, registry.get_library_names())
             self.assertEqual('last', registry.get_package('old')['name'])
 
+    def test_badly_typed_platforms_do_not_abort_sorting(self):
+        # releases of the same version are sorted by their platforms
+        releases = [
+            dict(release('1.0.0', OLD), platforms=['*', 1]),
+            dict(release('1.0.0', OLD), platforms=['*', 'x']),
+        ]
+        self.add_repository(REPOSITORY, package('a', *releases), libraries=[package('b', *releases)])
+        registry = self.registry(repositories=[REPOSITORY])
+        self.assertEqual([['*', 'x']], [r['platforms'] for r in registry.get_package('a')['releases']])
+        self.assertEqual({'b'}, registry.get_library_names())
+
     def test_public_packages(self):
         self.add_repository(REPOSITORY, package('private'))
         for url, name in ((DEFAULT_CHANNEL, 'public'), (CHANNEL, 'custom')):
