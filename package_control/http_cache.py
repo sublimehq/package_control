@@ -3,6 +3,7 @@ import time
 from threading import Lock
 
 from . import sys_path
+from .console_write import console_write
 
 _lock = Lock()
 """Prevent concurrent downloads of an URL from writing or replacing an entry while it is used"""
@@ -12,6 +13,9 @@ class HttpCache:
 
     """
     A data store for caching HTTP response data.
+
+    An unusable cache must not let downloads fail. So unreadable entries are
+    treated as missing and only ``set()`` raises ``OSError``.
     """
 
     def __init__(self, ttl):
@@ -35,7 +39,7 @@ class HttpCache:
         try:
             cache_file = os.path.join(self.base_path, key)
             return time.time() - os.stat(cache_file).st_mtime
-        except FileNotFoundError:
+        except OSError:
             return 2 ** 32
 
     def touch(self, key):
@@ -50,12 +54,12 @@ class HttpCache:
         try:
             cache_file = os.path.join(self.base_path, key)
             os.utime(cache_file, (now, now))
-        except FileNotFoundError:
+        except OSError:
             pass
         try:
             cache_file = os.path.join(self.base_path, key + '.info')
             os.utime(cache_file, (now, now))
-        except FileNotFoundError:
+        except OSError:
             pass
 
     def prune(self):
@@ -100,6 +104,9 @@ class HttpCache:
                 return fobj.read()
 
         except FileNotFoundError:
+            return False
+        except OSError as e:
+            console_write('Unable to read HTTP cache: %s', e)
             return False
 
     def has(self, key):
