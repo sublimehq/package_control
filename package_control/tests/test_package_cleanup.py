@@ -3,7 +3,9 @@ import os
 import time
 from unittest import mock
 
-from .. import package_cleanup, sys_path
+from .. import package_cleanup, package_manager, show_error, sys_path
+from ..downloaders.downloader_exception import NetworkException
+from ..failures import Failures
 from ..library import Library, list_all
 from ..operation_lock import OperationLock
 from ..package_cleanup import PackageCleanup
@@ -234,6 +236,43 @@ class MigrateIncompatiblePackagesTests(CleanupTestCase):
             cleanup.migrate_incompatible_packages(self.installed())
         self.assertIn('new.py', self.read_packed('unavailable'))
         self.assertEqual([], self.preferences['ignored_packages'])
+
+    def migrate_with_failures(self, cleanup):
+        """
+        :return:
+            A tuple of removed packages and the message of the error dialog
+        """
+
+        dialog = mock.Mock()
+        self.patch(show_error, 'show_error', dialog)
+        removed = cleanup.migrate_incompatible_packages(self.installed())
+        self.assertEqual(1, dialog.call_count)
+        self.assertEqual([], self.preferences.get('ignored_packages', []))
+        return removed, dialog.call_args[0][1]
+
+    def test_packages_are_kept_if_sources_are_unreachable(self):
+        cleanup = self.cleanup()
+        cleanup.manager.registry.failures = Failures({'https://example.com': NetworkException('timed out')})
+        removed, message = self.migrate_with_failures(cleanup)
+        self.assertEqual(set(), removed)
+        self.assertEqual({'compatible', 'outdated', 'unavailable'}, self.installed())
+        self.assertIn(': outdated, unavailable', message)
+        self.assertIn('Network connection failed', message)
+        self.assertEqual([], self.show_message.mock_calls)
+
+    def test_packages_are_kept_if_download_fails(self):
+        cleanup = self.cleanup('compatible', 'outdated')
+
+        def http_get(url, *args):
+            raise NetworkException('timed out downloading {}'.format(url))
+
+        self.patch(package_manager, 'http_get', http_get)
+        removed, message = self.migrate_with_failures(cleanup)
+        # the one without any compatible release is removed nevertheless
+        self.assertEqual({'unavailable'}, removed)
+        self.assertEqual({'compatible', 'outdated'}, self.installed())
+        self.assertIn(': outdated\n', message)
+        self.assertIn(URL, message)
 
     def test_disabled_packages_are_skipped(self):
         self.preferences['ignored_packages'] = ['outdated', 'unavailable']

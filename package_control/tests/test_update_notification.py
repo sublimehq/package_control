@@ -14,6 +14,8 @@ from ..automatic_upgrader import (
     update_strategy_for,
     upgrade_mode,
 )
+from ..downloaders.downloader_exception import DownloaderException, NetworkException
+from ..failures import Failures
 from ..package_cleanup import PackageCleanup
 from ..update_notification import STATUS_KEY, PendingUpdates, UpdateNotification, UpdateStatusBar
 from ._fakes import FRESH, OLD, FakeView, fake_manager, fake_runner, package, patch_in_this_thread, release
@@ -396,6 +398,40 @@ class AutomaticUpgraderTests(NotificationTestCase):
             upgrader.run()
             self.assertFalse(upgrader.save_last_run.called)
             self.assertEqual([], upgrader.manager.downloads)
+
+    def test_offline_runs_remain_due_and_are_retried_soon(self):
+        for mode in (True, "notify"):
+            upgrader = self.upgrader({"auto_upgrade": mode})
+            upgrader.manager.registry.failures = Failures({"url": NetworkException("timed out")})
+            upgrader.run()
+            upgrader.save_last_run.assert_not_called()
+            self.assertIsNone(upgrader.attempted, mode)
+
+    def test_partly_unreachable_sources_are_retried_after_interval(self):
+        for mode in (True, "notify"):
+            upgrader = self.upgrader({"auto_upgrade": mode}, packages=[package("a", release("1.0.0", OLD))])
+            upgrader.manager.registry.failures = Failures({"url": NetworkException("timed out")})
+            upgrader.run()
+            upgrader.save_last_run.assert_not_called()
+            self.assertIsNotNone(upgrader.attempted, mode)
+
+    def test_errors_of_reachable_servers_do_not_repeat_runs(self):
+        for mode in (True, "notify"):
+            upgrader = self.upgrader({"auto_upgrade": mode})
+            upgrader.manager.registry.failures = Failures({"url": DownloaderException("HTTP error 404")})
+            upgrader.run()
+            upgrader.save_last_run.assert_called_once_with()
+
+    def test_failed_library_downloads_keep_run_due(self):
+        upgrader = self.upgrader({"auto_upgrade": True}, packages=[package("a", release("1.0.0", OLD))])
+
+        def install_libraries(**kwargs):
+            upgrader.manager.download_failures["url"] = NetworkException("timed out")
+            return False
+
+        upgrader.manager.install_libraries = install_libraries
+        upgrader.run()
+        upgrader.save_last_run.assert_not_called()
 
     def test_creates_own_manager_by_default(self):
         with mock.patch.object(automatic_upgrader, 'PackageManager') as manager:
