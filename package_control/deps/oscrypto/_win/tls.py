@@ -460,7 +460,6 @@ class TLSSocket(object):
                     session._manual_validation,
                     session._extra_trust_roots
                 )
-                session.__del__()
                 self._received_bytes = b''
                 self._session = new_session
                 self._socket = socket_.create_connection((address, port), timeout)
@@ -506,6 +505,7 @@ class TLSSocket(object):
         """
 
         store = None
+        cert_context_pointer = None
         cert_chain_context_pointer = None
 
         try:
@@ -521,8 +521,12 @@ class TLSSocket(object):
             if is_null(store):
                 handle_crypt32_error(0)
 
-            cert_hashes = set()
-            for cert in self._session._extra_trust_roots:
+            # The store also needs the intermediates sent by the server, to be
+            # able to build a chain to one of the extra trust roots
+            self._read_certificates()
+
+            cert_hashes = set(cert.sha256 for cert in self._session._extra_trust_roots)
+            for cert in self._session._extra_trust_roots + self._intermediates:
                 cert_data = cert.dump()
                 result = crypt32.CertAddEncodedCertificateToStore(
                     store,
@@ -534,7 +538,6 @@ class TLSSocket(object):
                 )
                 if not result:
                     handle_crypt32_error(0)
-                cert_hashes.add(cert.sha256)
 
             cert_context_pointer_pointer = new(crypt32, 'PCERT_CONTEXT *')
             result = secur32.QueryContextAttributesW(
@@ -619,11 +622,9 @@ class TLSSocket(object):
             ssl_extra_cert_chain_policy_para.cbSize = sizeof(crypt32, ssl_extra_cert_chain_policy_para)
             ssl_extra_cert_chain_policy_para.dwAuthType = Crypt32Const.AUTHTYPE_SERVER
             ssl_extra_cert_chain_policy_para.fdwChecks = 0
-            ssl_extra_cert_chain_policy_para.pwszServerName = cast(
-                crypt32,
-                'wchar_t *',
-                buffer_from_unicode(self._hostname)
-            )
+            # Must be kept in a variable to prevent cffi from gc'ing it
+            server_name = buffer_from_unicode(self._hostname)
+            ssl_extra_cert_chain_policy_para.pwszServerName = cast(crypt32, 'wchar_t *', server_name)
 
             cert_chain_policy_para_pointer = struct(crypt32, 'CERT_CHAIN_POLICY_PARA')
             cert_chain_policy_para = unwrap(cert_chain_policy_para_pointer)
@@ -676,6 +677,8 @@ class TLSSocket(object):
                 crypt32.CertCloseStore(store, 0)
             if cert_chain_context_pointer:
                 crypt32.CertFreeCertificateChain(cert_chain_context_pointer)
+            if cert_context_pointer:
+                crypt32.CertFreeCertificateContext(cert_context_pointer)
 
     def _handshake(self, renegotiate=False):
         """
@@ -691,6 +694,8 @@ class TLSSocket(object):
 
         try:
             if renegotiate:
+                # The server may present another certificate
+                self._certificate = None
                 temp_context_handle_pointer = self._context_handle_pointer
             else:
                 new_context_handle_pointer = new(secur32, 'CtxtHandle *')
@@ -754,7 +759,7 @@ class TLSSocket(object):
             if out_buffers[0].cbBuffer > 0:
                 token = bytes_from_buffer(out_buffers[0].pvBuffer, out_buffers[0].cbBuffer)
                 handshake_client_bytes += token
-                self._socket.send(token)
+                self._socket.sendall(token)
                 out_buffers[0].cbBuffer = 0
                 secur32.FreeContextBuffer(out_buffers[0].pvBuffer)
                 out_buffers[0].pvBuffer = null()
@@ -762,15 +767,19 @@ class TLSSocket(object):
             in_data_buffer = buffer_from_bytes(32768)
             in_buffers[0].pvBuffer = cast(secur32, 'BYTE *', in_data_buffer)
 
-            bytes_read = b''
+            # Data left over by DecryptMessage() is processed before reading more
+            do_read = not self._received_bytes
             while result != Secur32Const.SEC_E_OK:
-                try:
-                    fail_late = False
-                    bytes_read = self._socket.recv(8192)
-                    if bytes_read == b'':
-                        raise_disconnection()
-                except (socket_error_cls):
-                    fail_late = True
+                fail_late = False
+                bytes_read = b''
+                if do_read:
+                    try:
+                        bytes_read = self._socket.recv(8192)
+                        if bytes_read == b'':
+                            raise_disconnection()
+                    except (socket_error_cls):
+                        fail_late = True
+                do_read = True
                 handshake_server_bytes += bytes_read
                 self._received_bytes += bytes_read
 
@@ -800,9 +809,8 @@ class TLSSocket(object):
                     if in_buffers[1].BufferType != Secur32Const.SECBUFFER_EMPTY:
                         in_buffers[1].BufferType = Secur32Const.SECBUFFER_EMPTY
                         in_buffers[1].cbBuffer = 0
-                        if not is_null(in_buffers[1].pvBuffer):
-                            secur32.FreeContextBuffer(in_buffers[1].pvBuffer)
-                            in_buffers[1].pvBuffer = null()
+                        # Input buffers are not allocated by SChannel
+                        in_buffers[1].pvBuffer = null()
 
                     if fail_late:
                         raise_disconnection()
@@ -834,14 +842,16 @@ class TLSSocket(object):
                     raise_self_signed(cert)
 
                 if result == Secur32Const.SEC_E_INTERNAL_ERROR:
-                    if get_dh_params_length(handshake_server_bytes) < 1024:
+                    dh_params_length = get_dh_params_length(handshake_server_bytes)
+                    if dh_params_length is not None and dh_params_length < 1024:
                         raise_dh_params()
 
                 if result == Secur32Const.SEC_I_INCOMPLETE_CREDENTIALS:
                     raise_client_auth()
 
                 if result == Crypt32Const.TRUST_E_CERT_SIGNATURE:
-                    raise_weak_signature(cert)
+                    chain = extract_chain(handshake_server_bytes)
+                    raise_weak_signature(chain[0])
 
                 if result == Secur32Const.SEC_E_INVALID_TOKEN:
                     # If an alert it present, there may have been a handshake
@@ -879,7 +889,8 @@ class TLSSocket(object):
                     raise_disconnection()
 
                 if result == Secur32Const.SEC_E_INVALID_PARAMETER:
-                    if get_dh_params_length(handshake_server_bytes) < 1024:
+                    dh_params_length = get_dh_params_length(handshake_server_bytes)
+                    if dh_params_length is not None and dh_params_length < 1024:
                         raise_dh_params()
 
                 if result not in set([Secur32Const.SEC_E_OK, Secur32Const.SEC_I_CONTINUE_NEEDED]):
@@ -888,22 +899,23 @@ class TLSSocket(object):
                 if out_buffers[0].cbBuffer > 0:
                     token = bytes_from_buffer(out_buffers[0].pvBuffer, out_buffers[0].cbBuffer)
                     handshake_client_bytes += token
-                    self._socket.send(token)
+                    self._socket.sendall(token)
                     out_buffers[0].cbBuffer = 0
                     secur32.FreeContextBuffer(out_buffers[0].pvBuffer)
                     out_buffers[0].pvBuffer = null()
 
                 if in_buffers[1].BufferType == Secur32Const.SECBUFFER_EXTRA:
                     extra_amount = in_buffers[1].cbBuffer
+                    # Process the rest before reading, if SChannel made progress
+                    do_read = extra_amount >= len(self._received_bytes)
                     self._received_bytes = self._received_bytes[-extra_amount:]
                     in_buffers[1].BufferType = Secur32Const.SECBUFFER_EMPTY
                     in_buffers[1].cbBuffer = 0
-                    secur32.FreeContextBuffer(in_buffers[1].pvBuffer)
                     in_buffers[1].pvBuffer = null()
 
                     # The handshake is complete, so discard any extra bytes
                     if result == Secur32Const.SEC_E_OK:
-                        handshake_server_bytes = handshake_server_bytes[-extra_amount:]
+                        handshake_server_bytes = handshake_server_bytes[:-extra_amount]
 
                 else:
                     self._received_bytes = b''
@@ -935,13 +947,20 @@ class TLSSocket(object):
 
             output_context_flags = deref(output_context_flags_pointer)
 
-            for flag in requested_flags:
-                if (flag | output_context_flags) == 0:
+            # The other requested flags are not reported by all calls
+            required_flags = {
+                Secur32Const.ISC_RET_REPLAY_DETECT: 'replay detection',
+                Secur32Const.ISC_RET_SEQUENCE_DETECT: 'sequence detection',
+                Secur32Const.ISC_RET_CONFIDENTIALITY: 'confidentiality',
+                Secur32Const.ISC_RET_STREAM: 'stream orientation',
+            }
+            for flag in required_flags:
+                if (flag & output_context_flags) == 0:
                     raise OSError(pretty_message(
                         '''
                         Unable to obtain a credential context with the property %s
                         ''',
-                        requested_flags[flag]
+                        required_flags[flag]
                     ))
 
             if not renegotiate:
@@ -962,7 +981,7 @@ class TLSSocket(object):
                 self._trailer_size = native(int, stream_sizes.cbTrailer)
                 self._buffer_size = self._header_size + self._message_size + self._trailer_size
 
-            if self._session._extra_trust_roots:
+            if self._session._extra_trust_roots and not self._session._manual_validation:
                 self._extra_trust_root_validation()
 
         except (OSError, socket_.error):
@@ -1103,6 +1122,15 @@ class TLSSocket(object):
                 break
 
             elif result == Secur32Const.SEC_I_RENEGOTIATE:
+                # Keep the data following the request, which belongs to the
+                # handshake, and the data decrypted so far
+                extra_amount = 0
+                for buf in (buf0, buf1, buf2, buf3):
+                    if buf.BufferType == Secur32Const.SECBUFFER_EXTRA:
+                        extra_amount = native(int, buf.cbBuffer)
+                self._received_bytes = self._received_bytes[data_len - extra_amount:]
+                self._decrypted_bytes = output
+                _reset_buffers()
                 self._handshake(renegotiate=True)
                 return self.read(max_length)
 
@@ -1282,21 +1310,22 @@ class TLSSocket(object):
             self._encrypt_desc, self._encrypt_buffers = self._create_buffers(4)
 
             self._encrypt_buffers[0].BufferType = Secur32Const.SECBUFFER_STREAM_HEADER
-            self._encrypt_buffers[0].cbBuffer = self._header_size
             self._encrypt_buffers[0].pvBuffer = cast(secur32, 'BYTE *', self._encrypt_data_buffer)
 
             self._encrypt_buffers[1].BufferType = Secur32Const.SECBUFFER_DATA
             self._encrypt_buffers[1].pvBuffer = ref(self._encrypt_data_buffer, self._header_size)
 
             self._encrypt_buffers[2].BufferType = Secur32Const.SECBUFFER_STREAM_TRAILER
-            self._encrypt_buffers[2].cbBuffer = self._trailer_size
             self._encrypt_buffers[2].pvBuffer = ref(self._encrypt_data_buffer, self._header_size + self._message_size)
 
         while len(data) > 0:
             to_write = min(len(data), self._message_size)
             write_to_buffer(self._encrypt_data_buffer, data[0:to_write], self._header_size)
 
+            # EncryptMessage() shrinks the header and trailer to the used size
+            self._encrypt_buffers[0].cbBuffer = self._header_size
             self._encrypt_buffers[1].cbBuffer = to_write
+            self._encrypt_buffers[2].cbBuffer = self._trailer_size
             self._encrypt_buffers[2].pvBuffer = ref(self._encrypt_data_buffer, self._header_size + to_write)
 
             result = secur32.EncryptMessage(
@@ -1313,13 +1342,13 @@ class TLSSocket(object):
             to_send += native(int, self._encrypt_buffers[1].cbBuffer)
             to_send += native(int, self._encrypt_buffers[2].cbBuffer)
             try:
-                self._socket.send(bytes_from_buffer(self._encrypt_data_buffer, to_send))
+                self._socket.sendall(bytes_from_buffer(self._encrypt_data_buffer, to_send))
             except (socket_.error) as e:
                 if e.errno == 10053:
                     raise_disconnection()
                 raise
 
-            data = data[to_send:]
+            data = data[to_write:]
 
     def select_write(self, timeout=None):
         """
@@ -1393,6 +1422,7 @@ class TLSSocket(object):
             acceptable_results = set([
                 Secur32Const.SEC_E_OK,
                 Secur32Const.SEC_E_CONTEXT_EXPIRED,
+                Secur32Const.SEC_I_CONTEXT_EXPIRED,
                 Secur32Const.SEC_I_CONTINUE_NEEDED
             ])
             if result not in acceptable_results:
@@ -1402,7 +1432,7 @@ class TLSSocket(object):
             try:
                 # If there is an error sending the shutdown, ignore it since the
                 # connection is likely gone at this point
-                self._socket.send(token)
+                self._socket.sendall(token)
             except (socket_.error):
                 pass
 
@@ -1453,15 +1483,14 @@ class TLSSocket(object):
 
         cert_context_pointer = unwrap(cert_context_pointer_pointer)
         cert_context_pointer = cast(crypt32, 'CERT_CONTEXT *', cert_context_pointer)
-        cert_context = unwrap(cert_context_pointer)
 
-        cert_data = bytes_from_buffer(cert_context.pbCertEncoded, native(int, cert_context.cbCertEncoded))
-        self._certificate = Asn1Certificate.load(cert_data)
-
-        self._intermediates = []
-
-        store_handle = None
         try:
+            cert_context = unwrap(cert_context_pointer)
+            cert_data = bytes_from_buffer(cert_context.pbCertEncoded, native(int, cert_context.cbCertEncoded))
+            self._certificate = Asn1Certificate.load(cert_data)
+
+            self._intermediates = []
+
             store_handle = cert_context.hCertStore
             context_pointer = crypt32.CertEnumCertificatesInStore(store_handle, null())
             while not is_null(context_pointer):
@@ -1474,8 +1503,7 @@ class TLSSocket(object):
                 context_pointer = crypt32.CertEnumCertificatesInStore(store_handle, context_pointer)
 
         finally:
-            if store_handle:
-                crypt32.CertCloseStore(store_handle, 0)
+            crypt32.CertFreeCertificateContext(cert_context_pointer)
 
     def _raise_closed(self):
         """

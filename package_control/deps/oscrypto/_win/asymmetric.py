@@ -409,6 +409,9 @@ class _WinKey():
                 res = self._lib.BCryptDestroyKey(self.key_handle)
             handle_error(res)
             self.key_handle = None
+        if self.ex_key_handle and _backend == 'winlegacy':
+            handle_error(self._lib.CryptDestroyKey(self.ex_key_handle))
+            self.ex_key_handle = None
         if self.context_handle and _backend == 'winlegacy':
             close_context_handle(self.context_handle)
             self.context_handle = None
@@ -480,6 +483,9 @@ class PrivateKey(_WinKey, _PrivateKeyBase):
                 self._public_key = load_public_key(pub_asn1)
         else:
             pub_asn1, _ = _bcrypt_key_handle_to_asn1(self.algorithm, self.bit_size, self.key_handle)
+            if self.algorithm == 'rsassa_pss':
+                # Keep the key restricted to PSS signatures
+                pub_asn1['algorithm'] = PublicKeyAlgorithm.load(self.asn1['private_key_algorithm'].dump())
             self._public_key = load_public_key(pub_asn1)
         return self._public_key
 
@@ -834,6 +840,9 @@ def _bcrypt_key_handle_to_asn1(algorithm, bit_size, key_handle):
         asn1crypto.keys.PublicKeyInfo
     """
 
+    if algorithm == 'rsassa_pss':
+        algorithm = 'rsa'
+
     if algorithm == 'rsa':
         struct_type = 'BCRYPT_RSAKEY_BLOB'
         private_blob_type = BcryptConst.BCRYPT_RSAFULLPRIVATE_BLOB
@@ -961,6 +970,7 @@ def _bcrypt_generate_pair(algorithm, bit_size=None, curve=None):
             'secp521r1': 521,
         }[curve]
 
+    alg_handle = None
     key_handle = None
     try:
         alg_handle = open_alg_handle(alg_constant)
@@ -977,6 +987,8 @@ def _bcrypt_generate_pair(algorithm, bit_size=None, curve=None):
     finally:
         if key_handle:
             bcrypt.BCryptDestroyKey(key_handle)
+        if alg_handle:
+            close_alg_handle(alg_handle)
 
     return (load_public_key(public_key), load_private_key(private_key))
 
@@ -1047,7 +1059,8 @@ def generate_dh_parameters(bit_size):
                 handle_error(res)
                 rb = bytes_from_buffer(buffer)
 
-            p = int_from_bytes(rb)
+            # Set the highest bit, so p is as long as requested
+            p = int_from_bytes(rb) | (1 << (bit_size - 1))
 
             # If a number is even, it can't be prime
             if p % 2 == 0:
@@ -1304,7 +1317,7 @@ def _bcrypt_interpret_rsa_key_blob(key_type, blob_struct, blob):
         prime1_offset = modulus_offset + modulus_byte_length
         prime2_offset = prime1_offset + prime1_byte_length
         exponent1_offset = prime2_offset + prime2_byte_length
-        exponent2_offset = exponent1_offset + prime2_byte_length
+        exponent2_offset = exponent1_offset + prime1_byte_length
         coefficient_offset = exponent2_offset + prime2_byte_length
         private_exponent_offset = coefficient_offset + prime1_byte_length
 
@@ -1573,6 +1586,14 @@ def _load_key(key_object, container):
     algo = key_info.algorithm
     curve_name = None
 
+    if algo not in set(['rsa', 'rsassa_pss', 'dsa', 'ec']):
+        raise AsymmetricKeyError(pretty_message(
+            '''
+            Windows does not support keys using the %s algorithm
+            ''',
+            algo
+        ))
+
     if algo == 'ec':
         curve_type, curve_name = key_info.curve
         if curve_type != 'named':
@@ -1662,6 +1683,7 @@ def _advapi32_load_key(key_object, key_info, container):
 
     context_handle = None
     key_handle = None
+    output = None
 
     try:
         context_handle = open_context_handle(provider, verify_only=key_type == 'public')
@@ -1704,10 +1726,12 @@ def _advapi32_load_key(key_object, key_info, container):
         return output
 
     except (Exception):
-        if key_handle:
-            advapi32.CryptDestroyKey(key_handle)
-        if context_handle:
-            close_context_handle(context_handle)
+        # The destructor of the container releases the handles, once it exists
+        if output is None:
+            if key_handle:
+                advapi32.CryptDestroyKey(key_handle)
+            if context_handle:
+                close_context_handle(context_handle)
         raise
 
 
@@ -2136,7 +2160,7 @@ def load_public_key(source):
             source must be a byte string, unicode string or
             asn1crypto.keys.PublicKeyInfo object, not %s
             ''',
-            type_name(public_key)
+            type_name(source)
         ))
 
     return _load_key(public_key, PublicKey)
@@ -2221,9 +2245,9 @@ def load_pkcs12(source, password=None):
         key = _load_key(key_info, PrivateKey)
 
     if cert_info:
-        cert = _load_key(cert_info.public_key, Certificate)
+        cert = _load_key(cert_info, Certificate)
 
-    extra_certs = [_load_key(info.public_key, Certificate) for info in extra_certs_info]
+    extra_certs = [_load_key(info, Certificate) for info in extra_certs_info]
 
     return (key, cert, extra_certs)
 
@@ -2452,6 +2476,43 @@ def _verify(certificate_or_public_key, signature, data, hash_algorithm, rsa_pss_
     return _bcrypt_verify(certificate_or_public_key, signature, data, hash_algorithm, rsa_pss_padding)
 
 
+def _signature_to_p1363(certificate_or_public_key, signature):
+    """
+    Converts a DER-encoded DSA or ECDSA signature into the format of Windows,
+    which are two integers of the size of the group order
+
+    :param certificate_or_public_key:
+        A Certificate or PublicKey instance the signature is verified with
+
+    :param signature:
+        A byte string of the signature
+
+    :raises:
+        oscrypto.errors.SignatureError - when the integers exceed the key size
+        ValueError, OverflowError, TypeError - when the signature is malformed
+
+    :return:
+        A byte string
+    """
+
+    if certificate_or_public_key.algorithm == 'ec':
+        width = {'secp256r1': 32, 'secp384r1': 48, 'secp521r1': 66}[certificate_or_public_key.curve]
+    else:
+        key_info = certificate_or_public_key.asn1
+        if isinstance(key_info, Asn1Certificate):
+            key_info = key_info['tbs_certificate']['subject_public_key_info']
+        width = len(int_to_bytes(key_info['algorithm']['parameters']['q'].native))
+
+    signature = DSASignature.load(signature)
+    r_bytes = int_to_bytes(signature['r'].native)
+    s_bytes = int_to_bytes(signature['s'].native)
+
+    if len(r_bytes) > width or len(s_bytes) > width:
+        raise SignatureError('Signature is invalid')
+
+    return fill_width(r_bytes, width) + fill_width(s_bytes, width)
+
+
 def _advapi32_verify(certificate_or_public_key, signature, data, hash_algorithm, rsa_pss_padding=False):
     """
     Verifies an RSA, DSA or ECDSA signature via CryptoAPI
@@ -2535,7 +2596,7 @@ def _advapi32_verify(certificate_or_public_key, signature, data, hash_algorithm,
             # Windows doesn't use the ASN.1 Sequence for DSA signatures,
             # so we have to convert it here for the verification to work
             try:
-                signature = DSASignature.load(signature).to_p1363()
+                signature = _signature_to_p1363(certificate_or_public_key, signature)
                 # Switch the two integers so that the reversal later will
                 # result in the correct order
                 half_len = len(signature) // 2
@@ -2630,7 +2691,7 @@ def _bcrypt_verify(certificate_or_public_key, signature, data, hash_algorithm, r
         # Windows doesn't use the ASN.1 Sequence for DSA/ECDSA signatures,
         # so we have to convert it here for the verification to work
         try:
-            signature = DSASignature.load(signature).to_p1363()
+            signature = _signature_to_p1363(certificate_or_public_key, signature)
         except (ValueError, OverflowError, TypeError):
             raise SignatureError('Signature is invalid')
 

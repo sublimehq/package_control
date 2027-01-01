@@ -169,6 +169,7 @@ ffi.cdef("""
 
     HCERTSTORE CertOpenSystemStoreW(HANDLE hprov, LPCWSTR szSubsystemProtocol);
     PCERT_CONTEXT CertEnumCertificatesInStore(HCERTSTORE hCertStore, CERT_CONTEXT *pPrevCertContext);
+    BOOL CertFreeCertificateContext(CERT_CONTEXT *pCertContext);
     BOOL CertCloseStore(HCERTSTORE hCertStore, DWORD dwFlags);
     BOOL CertGetEnhancedKeyUsage(CERT_CONTEXT *pCertContext, DWORD dwFlags, CERT_ENHKEY_USAGE *pUsage, DWORD *pcbUsage);
 """)

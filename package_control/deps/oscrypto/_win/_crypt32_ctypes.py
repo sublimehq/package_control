@@ -241,6 +241,11 @@ try:
     ]
     crypt32.CertEnumCertificatesInStore.restype = PCERT_CONTEXT
 
+    crypt32.CertFreeCertificateContext.argtypes = [
+        PCERT_CONTEXT
+    ]
+    crypt32.CertFreeCertificateContext.restype = wintypes.BOOL
+
     crypt32.CertCloseStore.argtypes = [
         HCERTSTORE,
         DWORD

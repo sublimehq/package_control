@@ -125,5 +125,5 @@ except (OSError) as e:
     raise
 
 
-def get_error():
-    return ffi.getwinerror()
+def get_error(error=-1):
+    return ffi.getwinerror(error)
