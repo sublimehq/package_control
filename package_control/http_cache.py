@@ -5,7 +5,7 @@ from threading import Lock
 from . import sys_path
 
 _lock = Lock()
-"""Prevent concurrent downloads of an URL from reading partially written entries"""
+"""Prevent concurrent downloads of an URL from writing or replacing an entry while it is used"""
 
 
 class HttpCache:
@@ -131,5 +131,17 @@ class HttpCache:
         """
 
         cache_file = os.path.join(self.base_path, key)
-        with _lock, open(cache_file, 'wb') as f:
-            f.write(content)
+        temp_file = cache_file + '.tmp'
+        with _lock:
+            try:
+                with open(temp_file, 'wb') as f:
+                    f.write(content)
+                # Replace the entry at once, as an incomplete one would be used
+                # as long as the server reports its content to be unmodified.
+                os.replace(temp_file, cache_file)
+            except OSError:
+                try:
+                    os.remove(temp_file)
+                except OSError:
+                    pass
+                raise

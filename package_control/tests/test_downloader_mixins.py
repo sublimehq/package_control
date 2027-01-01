@@ -1,4 +1,6 @@
+import builtins
 import bz2
+import errno
 import gzip
 import os
 import time
@@ -49,6 +51,24 @@ class HttpCacheTests(SandboxTestCase):
         self.cache.set('key', b'content')
         self.assertEqual(b'content', self.cache.get('key'))
         self.assertTrue(self.cache.has('key'))
+
+    def test_failed_write_keeps_entry(self):
+        self.cache.set('key', b'old content')
+        real_open = open
+
+        def full_disk(path, mode='r', *args, **kwargs):
+            fobj = real_open(path, mode, *args, **kwargs)
+            if 'w' in mode:
+                with fobj:
+                    fobj.write(b'new')
+                raise OSError(errno.ENOSPC, 'No space left on device')
+            return fobj
+
+        self.patch(builtins, 'open', full_disk)
+        with self.assertRaises(OSError):
+            self.cache.set('key', b'new content')
+        self.assertEqual(b'old content', self.cache.get('key'))
+        self.assertEqual(['key'], os.listdir(self.cache.base_path))
 
     def test_age(self):
         self.cache.set('key', b'')
@@ -102,6 +122,23 @@ class CachingDownloaderTests(SandboxTestCase):
         cache = self.downloader.settings['cache']
         os.remove(cache.path(self.downloader.generate_key(URL)))
         self.assertEqual({}, self.downloader.add_conditional_headers(URL, {}))
+
+    def test_new_etag_is_not_stored_for_old_content(self):
+        self.request(200, self.HEADERS, b'old')
+        cache = self.downloader.settings['cache']
+        content_key = self.downloader.generate_key(URL)
+        set_entry = cache.set
+
+        def fail_content(key, content):
+            if key == content_key:
+                raise OSError(errno.ENOSPC, 'No space left on device')
+            set_entry(key, content)
+
+        self.patch(cache, 'set', fail_content)
+        with self.assertRaises(OSError):
+            self.request(200, dict(self.HEADERS, etag='"def"'), b'new')
+        headers = self.downloader.add_conditional_headers(URL, {})
+        self.assertEqual(self.HEADERS['etag'], headers['If-None-Match'])
 
     def test_responses_not_to_be_cached(self):
         for args in (
