@@ -1,5 +1,5 @@
 import json
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from ..download_manager import http_get, is_local_url, resolve_url, update_url
 from .base_provider import BaseProvider
@@ -502,7 +502,8 @@ class RepositoryProvider(BaseProvider):
             # url of form https://host/user/repo
             try:
                 url = urlparse(details_url)
-                pkg["name"] = url.path.split("/")[2]
+                name = url.path.split("/")[2]
+                pkg["name"] = unquote(name[:-4] if name.endswith(".git") else name)
             except IndexError:
                 id = len(self.broken_packages)
                 exc = ProviderException('Neither "name" nor "details" specified!')

@@ -128,6 +128,17 @@ class ReleaseResolvingTests(SandboxTestCase):
             self.requests
         )
 
+    def test_names_are_taken_from_details_url(self):
+        # releases with an "url" don't need to be resolved
+        download = dict(release('1.0.0', OLD), sublime_text='*')
+        self.add_repository(
+            {'details': GITHUB + '.git', 'releases': [download]},
+            {'details': 'https://github.com/user/My%20Package', 'releases': [download]},
+        )
+        self.assertEqual({'repo', 'My Package'}, self.registry().get_package_names())
+        # querying each repository would exceed API limits
+        self.assertEqual([REPOSITORY], self.requests)
+
     def test_asset(self):
         self.add_json(GITHUB_RELEASES, [{
             'draft': False,
