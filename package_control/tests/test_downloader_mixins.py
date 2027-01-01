@@ -70,6 +70,19 @@ class HttpCacheTests(SandboxTestCase):
         self.assertEqual(b'old content', self.cache.get('key'))
         self.assertEqual(['key'], os.listdir(self.cache.base_path))
 
+    def test_unusable_entries_do_not_raise(self):
+        self.cache.set('key', b'content')
+
+        def denied(*args, **kwargs):
+            raise PermissionError(errno.EACCES, 'Permission denied')
+
+        self.patch(builtins, 'open', denied)
+        self.patch(os, 'stat', denied)
+        self.patch(os, 'utime', denied)
+        self.assertIs(False, self.cache.get('key'))
+        self.assertGreater(self.cache.age('key'), 10 * 365 * 24 * 3600)
+        self.cache.touch('key')
+
     def test_age(self):
         self.cache.set('key', b'')
         self.make_older('key', 50)
@@ -135,10 +148,27 @@ class CachingDownloaderTests(SandboxTestCase):
             set_entry(key, content)
 
         self.patch(cache, 'set', fail_content)
-        with self.assertRaises(OSError):
-            self.request(200, dict(self.HEADERS, etag='"def"'), b'new')
+        self.assertEqual(b'new', self.request(200, dict(self.HEADERS, etag='"def"'), b'new'))
         headers = self.downloader.add_conditional_headers(URL, {})
         self.assertEqual(self.HEADERS['etag'], headers['If-None-Match'])
+
+    def test_unwritable_cache(self):
+        def full_disk(key, content):
+            raise OSError(errno.ENOSPC, 'No space left on device')
+
+        self.patch(self.downloader.settings['cache'], 'set', full_disk)
+        self.assertEqual(b'content', self.request(200, self.HEADERS, b'content'))
+        self.assertEqual({}, self.downloader.add_conditional_headers(URL, {}))
+
+    def test_cached_content_which_cannot_be_touched(self):
+        # e.g. files owned by another user
+        self.request(200, self.HEADERS, b'content')
+
+        def denied(*args, **kwargs):
+            raise PermissionError(errno.EPERM, 'Operation not permitted')
+
+        self.patch(os, 'utime', denied)
+        self.assertEqual(b'content', self.request(304, {}, b''))
 
     def test_responses_not_to_be_cached(self):
         for args in (
