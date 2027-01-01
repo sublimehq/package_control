@@ -41,6 +41,10 @@ class UpgradePackageCommand(sublime_plugin.ApplicationCommand):
                 if not tasks:
                     message = 'All packages up-to-date!'
                     console_write(message)
+                    # libraries are to be updated, even if no package is
+                    library_message = upgrader.upgrade_libraries(progress)
+                    if library_message:
+                        message += ' ' + library_message
                     progress.finish(message)
                     show_message(message)
                     return

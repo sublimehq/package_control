@@ -245,6 +245,10 @@ class PackageTaskRunner(PackageDisabler):
         if not tasks:
             message = 'All specified packages up-to-date!'
             console_write(message)
+            # libraries are to be updated, even if no package is
+            library_message = self.upgrade_libraries(progress)
+            if library_message:
+                message += ' ' + library_message
             if progress:
                 progress.finish(message)
             if not unattended:
@@ -252,6 +256,36 @@ class PackageTaskRunner(PackageDisabler):
             return True
 
         return self.run_upgrade_tasks(tasks, progress, unattended)
+
+    @exclusive
+    def upgrade_libraries(self, progress=None):
+        """
+        Upgrade all outdated libraries, which are required by installed packages
+
+        :param progress:
+            An ``ActivityIndicator`` object to use for status information.
+
+        :return:
+            A message describing the result or ``None``, if there was nothing to upgrade.
+        """
+
+        libraries = self.manager.find_library_updates()
+        if libraries:
+            if progress:
+                progress.set_label('Upgrading libraries...')
+
+            if not self.manager.install_libraries(libraries=libraries, fail_early=False):
+                message = 'Failed to upgrade libraries. See console for details.'
+            elif len(libraries) == 1:
+                message = 'Library {} successfully upgraded.'.format(next(iter(libraries)).name)
+            else:
+                message = '{} libraries successfully upgraded.'.format(len(libraries))
+            console_write(message)
+        else:
+            message = None
+
+        self.notification.refresh_libraries(self.manager)
+        return message
 
     @exclusive
     def remove_packages(self, packages, progress=None, package_kind=''):
@@ -318,6 +352,7 @@ class PackageTaskRunner(PackageDisabler):
 
             required_libraries = self.manager.find_required_libraries()
             self.manager.cleanup_libraries(required_libraries=required_libraries)
+            self.notification.refresh_libraries(self.manager)
 
             if num_packages == num_success:
                 if num_packages > 1:
@@ -435,6 +470,7 @@ class PackageTaskRunner(PackageDisabler):
             required_libraries = self.manager.find_required_libraries()
             self.manager.install_libraries(libraries=required_libraries, fail_early=False)
             self.manager.cleanup_libraries(required_libraries=required_libraries)
+            self.notification.refresh_libraries(self.manager)
 
             if num_packages == num_success:
                 if package_kind or num_packages > 1:
@@ -544,6 +580,7 @@ class PackageTaskRunner(PackageDisabler):
             required_libraries = self.manager.find_required_libraries()
             self.manager.install_libraries(libraries=required_libraries, fail_early=False)
             self.manager.cleanup_libraries(required_libraries=required_libraries)
+            self.notification.refresh_libraries(self.manager)
 
             if num_packages == num_success:
                 if num_packages > 1:

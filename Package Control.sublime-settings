@@ -108,7 +108,7 @@
 	// Valid values are:
 	// - true or "install": install all available package and library updates
 	// - "notify": don't modify anything, only display the number of available
-	//   package updates in the status bar
+	//   package and library updates in the status bar
 	// - false or "disabled": don't check for updates
 	"auto_upgrade": "notify",
 

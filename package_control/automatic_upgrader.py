@@ -130,7 +130,7 @@ class InstallUpdates(UpdateStrategy):
 class NotifyUpdates(UpdateStrategy):
 
     """
-    Only informs about available package updates, without modifying anything
+    Only informs about available package and library updates, without modifying anything
     """
 
     def run(self, runner, progress):
@@ -145,13 +145,20 @@ class NotifyUpdates(UpdateStrategy):
         if tasks is False:
             return True
 
-        # packages may have been upgraded or removed manually, while searching
-        with self.notification.lock:
-            names = [t.package_name for t in tasks if t.package_name not in self.notification.discarded]
-            self.notification.publish(names)
+        # libraries are not reliably found, while being modified by another operation
+        with runner.operation_lock.acquire(progress):
+            libraries = sorted(
+                {lib.name for lib in runner.manager.find_library_updates()}, key=lambda s: s.lower())
+
+            # packages may have been upgraded or removed manually, while searching
+            with self.notification.lock:
+                names = [t.package_name for t in tasks if t.package_name not in self.notification.discarded]
+                self.notification.publish(names, libraries)
 
         if names:
             console_write('Updates available for: %s', ', '.join(names))
+        if libraries:
+            console_write('Library updates available for: %s', ', '.join(libraries))
 
         return True
 
@@ -264,7 +271,10 @@ class AutomaticUpgrader:
             (last_run.strftime(date_format), next_run.strftime(date_format))
         )
         if isinstance(self.strategy(), NotifyUpdates):
-            self.notification.restore(self.manager.list_packages())
+            self.notification.restore(
+                self.manager.list_packages(),
+                {lib.name for lib in self.manager.list_libraries()}
+            )
 
     def load_last_run(self):
         """

@@ -42,6 +42,38 @@ class UpdateNotificationTests(NotificationTestCase):
         self.notification.publish(["a", "b"])
         self.assertEqual("2 package updates available", self.status)
 
+    def test_publish_counts_libraries(self):
+        self.notification.publish([], ["x"])
+        self.assertEqual("1 library update available", self.status)
+        self.notification.publish(["a", "b"], ["x", "y"])
+        self.assertEqual("2 package updates, 2 library updates available", self.status)
+        self.notification.discard(["a", "b"])
+        self.assertEqual("2 library updates available", self.status)
+
+    def test_refresh_removes_updated_libraries(self):
+        self.notification.publish(["a"], ["x", "y"])
+        manager = mock.Mock()
+        lib = mock.Mock()
+        lib.name = "y"
+        manager.find_library_updates.return_value = {lib}
+        self.notification.refresh_libraries(manager)
+        self.assertEqual({"y"}, PendingUpdates(self.path).load_libraries())
+        self.assertEqual({"a"}, PendingUpdates(self.path).load())
+        self.assertEqual("1 package update, 1 library update available", self.status)
+
+    def test_restore_displays_installed_libraries(self):
+        self.notification.publish(["a"], ["zope.interface", "gone"])
+        notification = self.new_notification()
+        notification.restore({"a"}, {"zope_interface"})
+        self.assertEqual("1 package update, 1 library update available", self.status)
+
+    def test_loads_list_of_packages_stored_by_former_versions(self):
+        with open(self.path, "w", encoding="utf-8") as fobj:
+            fobj.write('["a"]')
+        self.assertEqual({"a"}, PendingUpdates(self.path).load())
+        self.assertEqual(set(), PendingUpdates(self.path).load_libraries())
+        self.assertTrue(PendingUpdates(self.path).is_known())
+
     def test_publish_nothing_clears_status(self):
         self.notification.publish(["a"])
         self.notification.publish([])
@@ -132,9 +164,9 @@ class UpdateNotificationTests(NotificationTestCase):
         self.notification.publish(names)
         save = self.notification.store.save
 
-        def slow_save(names):
+        def slow_save(*args):
             time.sleep(0.01)
-            save(names)
+            save(*args)
 
         self.notification.store.save = slow_save
         threads = [threading.Thread(target=self.notification.discard, args=[{name}]) for name in names]
@@ -193,6 +225,15 @@ class UpdateStrategyTests(NotificationTestCase):
         runner = fake_runner(manager, self.notification)
         self.assertTrue(NotifyUpdates(self.notification).run(runner, None))
         self.assertEqual({"a", "b"}, PendingUpdates(self.path).load())
+        self.assertEqual([], manager.downloads)
+
+    def test_notify_reports_library_updates_without_package_updates(self):
+        manager = fake_manager(installed={"a": "2.0.0"}, packages=[package("a", release("2.0.0", OLD))])
+        lib = mock.Mock()
+        lib.name = "x"
+        manager.find_library_updates = lambda: {lib}
+        NotifyUpdates(self.notification).run(fake_runner(manager, self.notification), None)
+        self.assertEqual("1 library update available", self.status)
         self.assertEqual([], manager.downloads)
 
     def test_notify_keeps_pending_updates_when_offline(self):

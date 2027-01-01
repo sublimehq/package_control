@@ -57,7 +57,7 @@ def escape_name(name):
     return PEP491_NAME_PATTERN.sub("_", name)
 
 
-def _normalize_name(name):
+def normalize_name(name):
     """
     Names only differing in case or by ".", "-" and "_" refer to the same
     distribution according to PEP503. The "dist-info" folder of the library
@@ -80,7 +80,7 @@ def dist_info_pattern(dist_name):
     :returns:
         A regular expression matching the "dist-info" folder of any spelling of the name
     """
-    parts = _normalize_name(dist_name).split("_")
+    parts = normalize_name(dist_name).split("_")
     return r"{}-\S+\.dist-info".format("[-_.]+".join(map(re.escape, parts)))
 
 
@@ -97,7 +97,7 @@ def difference(libraries, others):
     """
 
     def key(lib):
-        return _normalize_name(lib.dist_name), lib.python_version
+        return normalize_name(lib.dist_name), lib.python_version
 
     known = set(map(key, others))
     return {lib for lib in libraries if key(lib) not in known}

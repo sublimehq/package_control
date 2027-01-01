@@ -127,6 +127,8 @@ def fake_manager(installed=None, packages=(), libraries=(), settings=None):
         return False
 
     manager.list_packages = lambda *args, **kwargs: set(installed)
+    manager.list_libraries = lambda: set()
+    manager.find_required_libraries = lambda: set()
     manager._download_zip_file = download
     manager.get_metadata = lambda name: {'version': installed[name]} if name in installed else {}
     manager.instantiate_upgrader = lambda name: None
