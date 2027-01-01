@@ -57,6 +57,9 @@ from .upgraders.hg_upgrader import HgUpgrader
 
 ZIP_UNIX_SYSTEM = 3
 
+# entry of an archive kept for next start, which tells how to install it
+DEFERRED_INFO = 'package-control.deferred.json'
+
 # Expected types of values of package-metadata.json and replacements of invalid ones,
 # whereby ``None`` means to drop the value.
 METADATA_TYPES = (
@@ -1548,7 +1551,6 @@ class PackageManager:
 
         package_dir = get_package_dir(package_name)
         package_file = get_installed_package_path(package_name)
-        package_filename = os.path.basename(package_file)
 
         package_zip = self._download_zip_file(package_name, release['url'], release.get("sha256"))
         if package_zip is False:
@@ -1646,14 +1648,18 @@ class PackageManager:
         ]
 
         new_package_file = package_file + '-tmp'
+        # content of a ".python-version" file to add to an unpacked package
+        added_python_version = None
+        if python_version != '3.3' and not have_python_version_file:
+            added_python_version = python_version
 
         try:
             # Write the new archive completely, before anything installed is touched.
             if not unpack:
                 # write archive to disk as new zipfile, to ensure modified metadata is updated
                 with zipfile.ZipFile(new_package_file, 'w', zipfile.ZIP_DEFLATED) as pkg:
-                    if python_version != '3.3' and not have_python_version_file:
-                        pkg.writestr('.python-version', python_version)
+                    if added_python_version:
+                        pkg.writestr('.python-version', added_python_version)
                     pkg.writestr('package-metadata.json', json.dumps(metadata))
                     for zipinfo in package_zip.infolist():
                         path = zipinfo.filename
@@ -1716,8 +1722,13 @@ class PackageManager:
                     # and we are not working with symlink here any more.
                     clear_directory(package_dir)
 
-                    reinstall_file = os.path.join(package_dir, 'package-control.reinstall')
-                    create_empty_file(reinstall_file)
+                    # the new version is installed at next start, even if offline then
+                    self._keep_archive(package_dir, package_zip, {
+                        'common_folder': common_folder,
+                        'ignored_files': ignored_files,
+                        'metadata': metadata,
+                        'python_version': added_python_version,
+                    })
 
                     if is_upgrade:
                         self._defer_upgrade(old_package_name, package_name, old_metadata)
@@ -1733,23 +1744,10 @@ class PackageManager:
 
                 installed = False
                 try:
-                    if self._extract_zip(package_name, package_zip, common_folder, package_dir, ignored_files):
-                        package_metadata_file = os.path.join(package_dir, 'package-metadata.json')
-                        with open(package_metadata_file, 'w', encoding='utf-8') as fp:
-                            json.dump(metadata, fp)
-
-                        # Create .python-version file to opt-in to certain plugin_host.
-                        # It enables unmaintained packages/plugins to be opted-in to newer python version
-                        # via upstream release information or via local settings.
-                        if python_version != '3.3' and not have_python_version_file:
-                            try:
-                                python_version_file = os.path.join(package_dir, '.python-version')
-                                with open(python_version_file, 'x') as fobj:
-                                    fobj.write(python_version)
-                            except FileExistsError:
-                                pass
-
-                        installed = True
+                    installed = self._unpack_package(
+                        package_name, package_zip, common_folder, package_dir, ignored_files,
+                        metadata, added_python_version
+                    )
 
                 finally:
                     # never leave an incomplete package behind
@@ -1761,17 +1759,7 @@ class PackageManager:
 
                 # If we extracted directly into the Packages/{package_name}/
                 # we probably need to remove an old Installed Packages/{package_name].sublime-package
-                try:
-                    os.remove(package_file)
-                except FileNotFoundError:
-                    pass
-                except OSError as e:
-                    console_write(
-                        '''
-                        Unable to remove "%s" after upgrade to unpacked package: %s
-                        ''',
-                        (package_filename, e)
-                    )
+                self._remove_replaced_archive(package_file)
 
             else:
                 # If we already have a package-metadata.json file in
@@ -1828,6 +1816,164 @@ class PackageManager:
             persist=False
         )
 
+        self._report_installed(package_name, is_upgrade, old_version, new_version, unattended)
+
+        return vcs_result
+
+    def _unpack_package(self, package_name, package_zip, common_folder, package_dir, ignored_files,
+                        metadata, python_version):
+        """
+        Extract an archive into a package directory and add the files describing it
+
+        :param package_name:
+            The name of the package
+
+        :param package_zip:
+            A zipfile instance to extract
+
+        :param common_folder:
+            The folder within the archive, which contains the package
+
+        :param package_dir:
+            The directory to extract to
+
+        :param ignored_files:
+            Names of files in the archive not to extract
+
+        :param metadata:
+            The content of "package-metadata.json"
+
+        :param python_version:
+            The content of ".python-version" to add or ``None``
+
+        :return:
+            ``True``, if all files were written
+        """
+
+        if not self._extract_zip(package_name, package_zip, common_folder, package_dir, ignored_files):
+            return False
+
+        package_metadata_file = os.path.join(package_dir, 'package-metadata.json')
+        with open(package_metadata_file, 'w', encoding='utf-8') as fp:
+            json.dump(metadata, fp)
+
+        # Create .python-version file to opt-in to certain plugin_host.
+        # It enables unmaintained packages/plugins to be opted-in to newer python version
+        # via upstream release information or via local settings.
+        if python_version:
+            try:
+                with open(os.path.join(package_dir, '.python-version'), 'x') as fobj:
+                    fobj.write(python_version)
+            except FileExistsError:
+                pass
+
+        return True
+
+    def _keep_archive(self, package_dir, package_zip, info):
+        """
+        Mark a package directory to be reinstalled at next start and keep the archive
+        to install in the marker file, so it needs not to be downloaded again
+
+        :param package_dir:
+            The directory of the package
+
+        :param package_zip:
+            The downloaded and verified zipfile instance
+
+        :param info:
+            A dict, which tells how to install the archive
+        """
+
+        reinstall_file = os.path.join(package_dir, 'package-control.reinstall')
+        try:
+            with open(reinstall_file, 'wb') as fobj:
+                fobj.write(package_zip.fp.getvalue())
+            with zipfile.ZipFile(reinstall_file, 'a') as pkg:
+                pkg.writestr(DEFERRED_INFO, json.dumps(info))
+        except OSError as e:
+            console_write('Unable to keep the archive to reinstall in "%s": %s', (package_dir, e))
+            # download it at next start instead
+            create_empty_file(reinstall_file)
+
+    @_fail_on_error
+    def install_deferred_package(self, package_name):
+        """
+        Install a package from the archive, which was kept, as its directory couldn't
+        be replaced. No network connection is required.
+
+        :param package_name:
+            The name of the package
+
+        :return:
+            ``True``, if the package was installed.
+            ``False``, if that failed and is to be repeated at next start.
+            ``None``, if no archive was kept, so the package is to be downloaded.
+        """
+
+        package_dir = get_package_dir(package_name)
+        reinstall_file = os.path.join(package_dir, 'package-control.reinstall')
+        with open(reinstall_file, 'rb') as fobj:
+            content = fobj.read()
+
+        try:
+            package_zip = zipfile.ZipFile(BytesIO(content))
+            info = json.loads(package_zip.read(DEFERRED_INFO).decode('utf-8'))
+        except (KeyError, ValueError, zipfile.BadZipFile):
+            return None
+
+        old_version = self.get_metadata(package_name).get('version')
+
+        # the archive is kept until everything succeeded, to be able to try again
+        metadata_file = os.path.join(package_dir, 'package-metadata.json')
+        if not clear_directory(package_dir, {os.path.normcase(reinstall_file), os.path.normcase(metadata_file)}):
+            console_write(
+                '''
+                Unable to clear package directory "%s" for re-install.
+                A restart of your computer may be required to unlock files.
+                ''',
+                package_name
+            )
+            return False
+
+        if not self._unpack_package(
+            package_name, package_zip, info['common_folder'], package_dir,
+            info['ignored_files'] + [DEFERRED_INFO], info['metadata'], info['python_version']
+        ):
+            return False
+
+        os.remove(reinstall_file)
+        self._remove_replaced_archive(get_installed_package_path(package_name))
+        self.update_installed_packages(add=package_name, persist=False)
+        self._report_installed(
+            package_name, old_version is not None, old_version, info['metadata']['version'], True
+        )
+        return True
+
+    def _remove_replaced_archive(self, package_file):
+        """
+        Remove a *.sublime-package, which is replaced by an unpacked package
+
+        :param package_file:
+            The path of the archive, which doesn't need to exist
+        """
+
+        try:
+            os.remove(package_file)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            console_write(
+                '''
+                Unable to remove "%s" after upgrade to unpacked package: %s
+                ''',
+                (os.path.basename(package_file), e)
+            )
+
+    def _report_installed(self, package_name, is_upgrade, old_version, new_version, unattended):
+        """
+        Display messages and record usage of an installed or upgraded package
+        """
+
         self.print_messages(package_name, is_upgrade, old_version, new_version, unattended)
 
         if is_upgrade:
@@ -1856,8 +2002,6 @@ class PackageManager:
                 'Installed package "%s" %s',
                 (package_name, new_version)
             )
-
-        return vcs_result
 
     def _replace_package_file(self, new_file, package_file):
         """

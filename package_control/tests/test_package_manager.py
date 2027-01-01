@@ -12,6 +12,7 @@ import zipfile
 
 from .. import package_manager
 from ..library import Library
+from ..package_cleanup import PackageCleanup
 from ..package_io import get_package_cache_dir, get_package_module_cache_dir
 from ..sys_path import python_versions
 from ._fakes import OLD, PYTHON, SandboxTestCase, add_files, archive, package, read_files, release
@@ -60,16 +61,20 @@ class InstallTestCase(SandboxTestCase):
     def lock_directory(self, name):
         """
         Simulate a package directory, which can neither be moved nor removed
+
+        :return:
+            A set of locked paths, to be cleared for unlocking
         """
 
-        path = self.package_path(name)
+        locked = {self.package_path(name)}
         rename = os.rename
         delete_directory = package_manager.delete_directory
-        self.patch(os, 'rename', lambda src, dst: fail() if src == path else rename(src, dst))
+        self.patch(os, 'rename', lambda src, dst: fail() if src in locked else rename(src, dst))
         self.patch(
             package_manager, 'delete_directory',
-            lambda directory, **kwargs: directory != path and delete_directory(directory, **kwargs)
+            lambda directory, **kwargs: directory not in locked and delete_directory(directory, **kwargs)
         )
+        return locked
 
     def lock_file(self, path):
         """
@@ -85,6 +90,94 @@ class InstallTestCase(SandboxTestCase):
         self.patch(os, 'rename', lambda src, dst: fail() if src in locked else rename(src, dst))
         self.patch(os, 'remove', lambda path: fail() if path in locked else remove(path))
         return locked
+
+
+class DeferredUnpackedPackageTests(InstallTestCase):
+
+    """
+    A locked directory is replaced at next start
+    """
+
+    def defer(self, files=None, version='1.0.0'):
+        self.add_unpacked('a', {'old.py': ''}, version=version)
+        locked = self.lock_directory('a')
+        self.assertIsNone(self.install(files or {'.no-sublime-package': '', 'new.py': 'new'}))
+        # restart of ST without network connection
+        locked.clear()
+        self.downloads.clear()
+        del self.requests[:]
+
+    def restart(self):
+        """
+        :return:
+            The ``PackageCleanup`` after completing pending operations
+        """
+
+        cleanup = PackageCleanup.__new__(PackageCleanup)
+        cleanup.manager = self.manager([package('a', release('2.0.0', OLD))])
+        cleanup.notification = mock.Mock()
+        cleanup.failed_cleanup = set()
+        self.assertEqual({'a'}, cleanup.cleanup_pending_packages())
+        return cleanup
+
+    def assert_upgraded(self):
+        files = self.read_unpacked('a')
+        files.pop('.python-version', None)
+        self.assertEqual({'.no-sublime-package', 'new.py', 'package-metadata.json'}, set(files))
+        self.assertEqual(b'new', files['new.py'])
+        self.assertEqual('2.0.0', self.metadata(files)['version'])
+        self.assertEqual(['a'], self.pc_settings['installed_packages'])
+
+    def test_upgrade_is_completed_offline(self):
+        self.defer()
+        self.assertNotIn('new.py', self.read_unpacked('a'))
+        cleanup = self.restart()
+        self.assert_upgraded()
+        self.assertIn('upgrade_time', self.metadata(self.read_unpacked('a')))
+        self.assertEqual([], self.requests)
+        self.assertEqual(set(), cleanup.failed_cleanup)
+        cleanup.notification.discard.assert_called_once_with({'a'})
+
+    def test_installation_is_completed_offline(self):
+        self.defer(version=None)
+        self.restart()
+        self.assert_upgraded()
+        self.assertNotIn('upgrade_time', self.metadata(self.read_unpacked('a')))
+        self.assertEqual([], self.requests)
+
+    def test_failure_is_retried_at_next_start(self):
+        self.defer()
+        with mock.patch.object(shutil, 'copyfileobj', fail):
+            self.assertEqual({'a'}, self.restart().failed_cleanup)
+        files = self.read_unpacked('a')
+        self.assertIn('package-control.reinstall', files)
+        self.assertEqual('1.0.0', self.metadata(files)['version'])
+        self.restart()
+        self.assert_upgraded()
+        self.assertEqual([], self.requests)
+
+    def test_download_if_archive_could_not_be_kept(self):
+        data = archive({'.no-sublime-package': '', 'new.py': 'new'})
+        # only used to add information to the kept archive of unpacked packages
+        with mock.patch.object(zipfile.ZipFile, 'writestr', fail):
+            self.defer(data)
+        self.downloads[URL] = archive({'.no-sublime-package': '', 'new.py': 'new'})
+        self.restart()
+        self.assert_upgraded()
+        self.assertEqual([URL], self.requests)
+
+    @unittest.skipIf(os.name == 'nt', 'Not supported by Windows')
+    def test_executable_files(self):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, 'w') as fobj:
+            for name, mode in (('.no-sublime-package', 0o644), ('run.sh', 0o755)):
+                info = zipfile.ZipInfo('a-main/' + name)
+                info.create_system = package_manager.ZIP_UNIX_SYSTEM
+                info.external_attr = mode << 16
+                fobj.writestr(info, '')
+        self.defer(data.getvalue())
+        self.restart()
+        self.assertTrue(os.access(os.path.join(self.package_path('a'), 'run.sh'), os.X_OK))
 
 
 class InstallPackedPackageTests(InstallTestCase):
