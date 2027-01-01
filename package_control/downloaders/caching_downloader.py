@@ -192,8 +192,9 @@ class CachingDownloader:
                 (url, cache.path(key))
             )
 
-        cache.set(info_key, struct_json.encode('utf-8'))
+        # content first, so a new ETag is never stored for outdated content
         cache.set(key, content)
+        cache.set(info_key, struct_json.encode('utf-8'))
 
         return content
 
