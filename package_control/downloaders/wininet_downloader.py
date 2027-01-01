@@ -10,13 +10,16 @@ from urllib.parse import urlparse
 
 from .. import text
 from ..console_write import console_write
+from ..text import REDACTED, redact
 from .basic_auth_downloader import BasicAuthDownloader
 from .caching_downloader import CachingDownloader
 from .decoding_downloader import DecodingDownloader
-from .downloader_exception import DownloaderException
+from .download_size_limit import check_size
+from .downloader_exception import DownloaderException, NetworkException
 from .http_error import HttpError
 from .limiting_downloader import LimitingDownloader
 from .non_http_error import NonHttpError
+from .rate_limit_exception import RateLimitException
 from .win_downloader_exception import WinDownloaderException
 
 wininet = windll.wininet
@@ -58,6 +61,7 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
 
     # HttpOpenRequest constants
     INTERNET_FLAG_KEEP_CONNECTION = 0x00400000
+    INTERNET_FLAG_NO_AUTO_REDIRECT = 0x00200000
     INTERNET_FLAG_RELOAD = 0x80000000
     INTERNET_FLAG_NO_CACHE_WRITE = 0x04000000
     INTERNET_FLAG_PRAGMA_NOCACHE = 0x00000100
@@ -213,7 +217,7 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
         self.use_count = 0
         self.was_offline = None
 
-    def download(self, url, error_message, timeout, tries):
+    def download(self, url, error_message, timeout, tries, redirects=10):
         """
         Downloads a URL and returns the contents
 
@@ -230,6 +234,9 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
         :param tries:
             The int number of times to try and download the URL in the case of
             a timeout or HTTP 503 error
+
+        :param redirects:
+            The number of redirects to follow, if credentials are sent
 
         :raises:
             RateLimitException: when a rate limit is hit
@@ -405,6 +412,8 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
                 )
 
         error_string = None
+        error_class = NetworkException
+        location = None
         while tries > 0:
             tries -= 1
             try:
@@ -419,6 +428,9 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
                 # Use SSL
                 if self.scheme == 'https':
                     http_flags |= self.INTERNET_FLAG_SECURE
+                # WinINet would forward the credentials to any redirect target
+                if 'Authorization' in request_headers:
+                    http_flags |= self.INTERNET_FLAG_NO_AUTO_REDIRECT
 
                 http_connection = wininet.HttpOpenRequestW(
                     self.tcp_connection,
@@ -473,10 +485,10 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
                           proxy password: %s
                         ''',
                         (
-                            self.proxy,
+                            redact(self.proxy, self.settings),
                             self.proxy_bypass,
                             self.proxy_username,
-                            self.proxy_password
+                            self.proxy_password and REDACTED
                         )
                     )
 
@@ -548,7 +560,7 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
                     other_headers = []
                     for header, value in request_headers.items():
                         other_headers.append('%s: %s' % (header, value))
-                    indented_headers = '\n  '.join(other_headers)
+                    indented_headers = redact('\n  '.join(other_headers), self.settings)
 
                     console_write(
                         '''
@@ -625,10 +637,16 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
                     wininet.InternetReadFile(http_connection, output_buffer, buffer_length, ctypes.byref(bytes_read))
                     if bytes_read.value > 0:
                         result += output_buffer.raw[:bytes_read.value]
+                        check_size(len(result))
                         try_again = True
 
                 general, headers = self.parse_headers(headers)
                 self.handle_rate_limit(headers, url)
+
+                if 'Authorization' in request_headers and general['status'] in (301, 302, 303, 307, 308):
+                    if headers.get('location'):
+                        location = self.resolve_redirect(url, headers['location'], redirects)
+                        break
 
                 if general['status'] == 503 and tries != 0:
                     # GitHub and BitBucket seem to rate limit via 503
@@ -636,6 +654,18 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
                         console_write(
                             '''
                             Downloading %s was rate limited, trying again
+                            ''',
+                            url
+                        )
+                    continue
+
+                # a 304 response has no body, but may still send the content's length
+                if general['status'] != 304 and 'content-length' in headers \
+                        and len(result) != int(headers['content-length']):
+                    if self.debug:
+                        console_write(
+                            '''
+                            Downloading %s returned incomplete body, trying again
                             ''',
                             url
                         )
@@ -651,7 +681,10 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
 
                 return result
 
-            except (NonHttpError, HttpError) as e:
+            except RateLimitException:
+                raise
+
+            except Exception as e:
 
                 # GitHub and BitBucket seem to time out a lot
                 if str(e).find('timed out') != -1:
@@ -670,6 +703,12 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
                     ''',
                     (error_message, str(e), url)
                 )
+                # only an unreachable server or proxy counts as network failure
+                if isinstance(e, HttpError):
+                    if str(e.code) != '407':
+                        error_class = DownloaderException
+                elif not isinstance(e, (NetworkException, NonHttpError)):
+                    error_class = DownloaderException
 
             finally:
                 if http_connection:
@@ -677,7 +716,14 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
 
             break
 
-        raise DownloaderException(error_string)
+        if location:
+            return self.download(location, error_message, timeout, tries + 1, redirects - 1)
+
+        if error_string is None:
+            # timeouts and incomplete responses, which were tried again
+            error_string = '%s Timed out or incomplete response downloading %s.' % (error_message, url)
+
+        raise error_class(error_string)
 
     def convert_filetime_to_datetime(self, filetime):
         """

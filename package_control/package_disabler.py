@@ -166,19 +166,26 @@ class PackageDisabler:
     """
 
     lock = RLock()
+    """
+    Prevents settings from being modified concurrently.
+
+    Must not be acquired by ST's main thread. It would cause a deadlock, as threads
+    holding the lock modify settings, which requires the main thread to respond.
+    """
+
     refcount = 0
 
     @staticmethod
     def ignored_packages():
-        with PackageDisabler.lock:
-            settings = sublime.load_settings(preferences_filename())
-            return load_list_setting(settings, IGNORED_PACKAGES)
+        # Note: Called by main thread and therefore must not acquire the lock.
+        settings = sublime.load_settings(preferences_filename())
+        return load_list_setting(settings, IGNORED_PACKAGES)
 
     @staticmethod
     def in_process_packages():
-        with PackageDisabler.lock:
-            settings = sublime.load_settings(pc_settings_filename())
-            return load_list_setting(settings, IN_PROCESS_PACKAGES)
+        # Note: Called by main thread and therefore must not acquire the lock.
+        settings = sublime.load_settings(pc_settings_filename())
+        return load_list_setting(settings, IN_PROCESS_PACKAGES)
 
     @staticmethod
     def get_version(package):
@@ -196,7 +203,7 @@ class PackageDisabler:
         if metadata_json:
             try:
                 return json.loads(metadata_json).get('version', 'unknown version')
-            except (ValueError):
+            except (AttributeError, ValueError):
                 console_write(
                     '''
                     An error occurred while trying to parse package metadata for %s.
@@ -212,6 +219,8 @@ class PackageDisabler:
         Disables one or more packages before installing or upgrading to prevent
         errors where Sublime Text tries to read files that no longer exist, or
         read a half-written file.
+
+        Must not be called by ST's main thread, see ``PackageDisabler.lock``.
 
         :param package_actions:
             A dictionary of actions for a set of packages.
@@ -236,11 +245,11 @@ class PackageDisabler:
         with PackageDisabler.lock:
             settings = sublime.load_settings(preferences_filename())
             ignored_at_start = load_list_setting(settings, IGNORED_PACKAGES)
-            ignored = set()
+            ignored = set(ignored_at_start)
 
             pc_settings = sublime.load_settings(pc_settings_filename())
             in_process_at_start = load_list_setting(pc_settings, IN_PROCESS_PACKAGES)
-            in_process = set()
+            in_process = set(in_process_at_start)
 
             need_restore = False
             affected = set()
@@ -255,21 +264,21 @@ class PackageDisabler:
 
                 disabled = packages - (ignored_at_start - in_process_at_start)
                 affected |= disabled
-                ignored |= ignored_at_start | disabled
+                ignored |= disabled
 
                 # Clear packages from in-progress when disabling them, otherwise
                 # they automatically get re-enabled the next time Sublime Text starts
                 if action == PackageDisabler.DISABLE:
-                    in_process |= in_process_at_start - packages
+                    in_process -= packages
 
                 # Make sure to re-enable installed or removed packages,
                 # even if they were disabled before.
                 elif action == PackageDisabler.INSTALL or action == PackageDisabler.REMOVE:
-                    in_process |= in_process_at_start | packages
+                    in_process |= packages
 
                 # Keep disabled packages disabled after update
                 else:
-                    in_process |= in_process_at_start | disabled
+                    in_process |= disabled
 
                 # Derermine whether to Backup old color schemes, syntaxes and theme for later restore.
                 # If False, reset to defaults only.
@@ -309,6 +318,8 @@ class PackageDisabler:
     def reenable_packages(package_actions):
         """
         Re-enables packages after they have been installed or upgraded
+
+        Must not be called by ST's main thread, see ``PackageDisabler.lock``.
 
         :param package_actions:
             A dictionary of actions for a set of packages.
@@ -596,7 +607,7 @@ class PackageDisabler:
                         scheme_name, scheme_packages = find_color_scheme_packages(scheme_file)
                         missing_scheme_packages = PackageDisabler.color_scheme_packages[scheme_name] - scheme_packages
                         if missing_scheme_packages:
-                            console_write('The color scheme "%s" no longer exists' % scheme_file)
+                            console_write('The color scheme "%s" no longer exists', scheme_file)
                             color_scheme_errors.add(scheme_file)
                             continue
                         view.settings().set(key, scheme_file)
@@ -607,7 +618,7 @@ class PackageDisabler:
                     if not view.is_valid() or syntax in syntax_errors:
                         continue
                     if not resource_exists(syntax):
-                        console_write('The syntax "%s" no longer exists' % syntax)
+                        console_write('The syntax "%s" no longer exists', syntax)
                         syntax_errors.add(syntax)
                         continue
                     view.settings().set('syntax', syntax)

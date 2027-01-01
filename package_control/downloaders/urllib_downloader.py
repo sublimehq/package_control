@@ -1,4 +1,3 @@
-import re
 import ssl
 from http.client import BadStatusLine, HTTPException
 from socket import error as ConnectionError
@@ -16,11 +15,13 @@ from .. import text
 from ..ca_certs import get_ca_bundle_path, get_user_ca_bundle_path
 from ..console_write import console_write
 from ..http.debuggable_http_handler import DebuggableHTTPHandler
+from ..http.safe_redirect_handler import SafeRedirectHandler
 from ..http.validating_https_handler import ValidatingHTTPSHandler
-from .basic_auth_downloader import BasicAuthDownloader
+from ..text import REDACTED, redact
+from .basic_auth_downloader import BasicAuthDownloader, strip_credentials
 from .caching_downloader import CachingDownloader
 from .decoding_downloader import DecodingDownloader
-from .downloader_exception import DownloaderException
+from .downloader_exception import DownloaderException, NetworkException
 from .limiting_downloader import LimitingDownloader
 
 
@@ -45,8 +46,7 @@ class UrlLibDownloader(DecodingDownloader, LimitingDownloader, CachingDownloader
 
         if not self.opener:
             return
-        handler = self.get_handler()
-        if handler:
+        for handler in self.get_handlers():
             handler.close()
         self.opener = None
 
@@ -90,6 +90,8 @@ class UrlLibDownloader(DecodingDownloader, LimitingDownloader, CachingDownloader
         debug = self.settings.get('debug')
         tried = tries
         error_string = None
+        error_class = NetworkException
+        reason = None
         while tries > 0:
             tries -= 1
             try:
@@ -108,7 +110,7 @@ class UrlLibDownloader(DecodingDownloader, LimitingDownloader, CachingDownloader
                 request_headers.update(self.build_auth_header(url))
 
                 request_headers = self.add_conditional_headers(url, request_headers)
-                request = Request(url, headers=request_headers)
+                request = Request(strip_credentials(url), headers=request_headers)
                 http_file = self.opener.open(request, timeout=timeout)
                 self.handle_rate_limit(http_file.headers, url)
 
@@ -128,8 +130,7 @@ class UrlLibDownloader(DecodingDownloader, LimitingDownloader, CachingDownloader
                 # Since we use keep-alives, it is possible the other end closed
                 # the connection, and we may just need to re-open
                 if isinstance(e, BadStatusLine):
-                    handler = self.get_handler()
-                    if handler and handler.use_count > 1:
+                    if any(handler.use_count > 1 for handler in self.get_handlers()):
                         self.close()
                         self.setup_opener(url, timeout)
                         tries += 1
@@ -172,12 +173,16 @@ class UrlLibDownloader(DecodingDownloader, LimitingDownloader, CachingDownloader
                     ''',
                     (error_message, str(e.code), url)
                 )
+                # a proxy, which requires authentication, prevents any connection
+                if e.code != 407:
+                    error_class = DownloaderException
 
             except (URLError) as e:
 
                 # Bitbucket and Github timeout a decent amount
                 if str(e.reason) == 'The read operation timed out' \
                         or str(e.reason) == 'timed out':
+                    reason = e.reason
                     if tries and debug:
                         console_write(
                             '''
@@ -194,7 +199,8 @@ class UrlLibDownloader(DecodingDownloader, LimitingDownloader, CachingDownloader
                     (error_message, str(e.reason), url)
                 )
 
-            except (ConnectionError):
+            except (ConnectionError) as e:
+                reason = e
                 # Handle broken pipes/reset connections by creating a new opener, and
                 # thus getting new handlers and a new connection
                 if debug:
@@ -214,21 +220,24 @@ class UrlLibDownloader(DecodingDownloader, LimitingDownloader, CachingDownloader
 
         if error_string is None:
             plural = 's' if tried > 1 else ''
-            error_string = 'Unable to download %s after %d attempt%s' % (url, tried, plural)
+            error_string = '%s Unable to download %s after %d attempt%s' % (error_message, url, tried, plural)
+            if reason:
+                error_string += ': %s' % reason
 
-        raise DownloaderException(error_string)
+        raise error_class(error_string)
 
-    def get_handler(self):
+    def get_handlers(self):
         """
-        Get the HTTPHandler object for the current connection
+        Get the HTTPHandler objects holding persistent connections
         """
 
         if not self.opener:
-            return None
+            return []
 
-        for handler in self.opener.handlers:
-            if isinstance(handler, ValidatingHTTPSHandler) or isinstance(handler, DebuggableHTTPHandler):
-                return handler
+        return [
+            handler for handler in self.opener.handlers
+            if isinstance(handler, (ValidatingHTTPSHandler, DebuggableHTTPHandler))
+        ]
 
     def setup_opener(self, url, timeout):
         """
@@ -271,7 +280,8 @@ class UrlLibDownloader(DecodingDownloader, LimitingDownloader, CachingDownloader
             handlers = [
                 proxy_handler,
                 ProxyBasicAuthHandler(password_manager),
-                ProxyDigestAuthHandler(password_manager)
+                ProxyDigestAuthHandler(password_manager),
+                SafeRedirectHandler(self.build_auth_header)
             ]
 
             debug = self.settings.get('debug')
@@ -285,35 +295,45 @@ class UrlLibDownloader(DecodingDownloader, LimitingDownloader, CachingDownloader
                       proxy_username: %s
                       proxy_password: %s
                     ''',
-                    (http_proxy, https_proxy, proxy_username, proxy_password)
+                    (
+                        redact(http_proxy, self.settings), redact(https_proxy, self.settings),
+                        proxy_username, proxy_password and REDACTED
+                    )
                 )
 
-            secure_url_match = re.match(r'^https://([^/#?]+)', url)
-            if secure_url_match is not None:
-                if hasattr(ssl.SSLContext, 'load_default_certs'):
-                    # python 3.8 ssl module is able to load CA from native OS
-                    # certificate stores, just need to merge in user defined CA
-                    # No need to create home grown merged CA bundle anymore.
-                    handlers.append(ValidatingHTTPSHandler(
-                        ca_certs=None,
-                        extra_ca_certs=get_user_ca_bundle_path(self.settings),
-                        debug=debug,
-                        passwd=password_manager,
-                        user_agent=self.settings.get('user_agent')
-                    ))
+            # The opener is re-used for all URLs of a host and follows redirects,
+            # hence it always needs to be able to handle both protocols.
+            handlers.append(DebuggableHTTPHandler(debug=debug))
 
-                else:
-                    # python 3.3 ssl module is not able to access OS cert stores
-                    handlers.append(ValidatingHTTPSHandler(
-                        ca_certs=get_ca_bundle_path(self.settings),
-                        extra_ca_certs=None,
-                        debug=debug,
-                        passwd=password_manager,
-                        user_agent=self.settings.get('user_agent')
-                    ))
+            if hasattr(ssl.SSLContext, 'load_default_certs'):
+                # python 3.8 ssl module is able to load CA from native OS
+                # certificate stores, just need to merge in user defined CA
+                # No need to create home grown merged CA bundle anymore.
+                handlers.append(ValidatingHTTPSHandler(
+                    ca_certs=None,
+                    extra_ca_certs=get_user_ca_bundle_path(self.settings),
+                    debug=debug,
+                    passwd=password_manager,
+                    user_agent=self.settings.get('user_agent')
+                ))
 
             else:
-                handlers.append(DebuggableHTTPHandler(debug=debug))
+                # python 3.3 ssl module is not able to access OS cert stores
+                try:
+                    ca_certs = get_ca_bundle_path(self.settings)
+                except (DownloaderException, OSError):
+                    if url[:8].lower() == 'https://':
+                        raise
+                    # redirects to https will fail without CA bundle
+                    ca_certs = None
+
+                handlers.append(ValidatingHTTPSHandler(
+                    ca_certs=ca_certs,
+                    extra_ca_certs=None,
+                    debug=debug,
+                    passwd=password_manager,
+                    user_agent=self.settings.get('user_agent')
+                ))
 
             self.opener = build_opener(*handlers)
 

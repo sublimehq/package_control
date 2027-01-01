@@ -45,7 +45,9 @@ def handle_error(result, exception_class=None):
     if result == Secur32Const.SEC_E_CONTEXT_EXPIRED:
         raise TLSError('The TLS session expired')
 
-    _, error_string = get_error()
+    # SSPI functions return their status, rather than setting the last error
+    signed_result = result - 0x100000000 if result >= 0x80000000 else result
+    _, error_string = get_error(signed_result)
 
     if not isinstance(error_string, str_cls):
         error_string = _try_decode(error_string)
@@ -75,7 +77,7 @@ class Secur32Const():
     SEC_I_RENEGOTIATE = 0x00090321
     SEC_E_INCOMPLETE_MESSAGE = 0x80090318
     SEC_E_INVALID_TOKEN = 0x80090308
-    SEC_E_OUT_OF_SEQUENCE = 0x8009031
+    SEC_E_OUT_OF_SEQUENCE = 0x80090310
     SEC_E_MESSAGE_ALTERED = 0x8009030F
     SEC_E_CONTEXT_EXPIRED = 0x80090317
     SEC_E_INVALID_PARAMETER = 0x8009035D

@@ -45,6 +45,7 @@ class ChannelProviderTests(unittest.TestCase):
                         "author": "wbond",
                         "description": "Python bz2 module",
                         "issues": "https://github.com/wbond/package_control/issues",
+                        "homepage": None,
                         "releases": [
                             {
                                 "url": "https://packagecontrol.io/bz2.sublime-package",
@@ -63,6 +64,7 @@ class ChannelProviderTests(unittest.TestCase):
                         "description": "Python _ssl module for Linux",
                         "author": "wbond",
                         "issues": "https://github.com/wbond/package_control/issues",
+                        "homepage": None,
                         "releases": [
                             {
                                 "url": "http://packagecontrol.io/ssl-linux.sublime-package",
@@ -81,6 +83,7 @@ class ChannelProviderTests(unittest.TestCase):
                         "description": "Python _ssl module for Sublime Text 2 on Windows",
                         "author": "wbond",
                         "issues": "https://github.com/wbond/package_control/issues",
+                        "homepage": None,
                         "releases": [
                             {
                                 "url": "http://packagecontrol.io/ssl-windows.sublime-package",
@@ -105,6 +108,7 @@ class ChannelProviderTests(unittest.TestCase):
                         "author": "wbond",
                         "description": "Python bz2 module",
                         "issues": "https://github.com/wbond/package_control/issues",
+                        "homepage": None,
                         "releases": [
                             {
                                 "url": "https://packagecontrol.io/bz2.sublime-package",
@@ -123,6 +127,7 @@ class ChannelProviderTests(unittest.TestCase):
                         "description": "The code coverage tool for Python",
                         "author": "Ned Batchelder",
                         "issues": "https://github.com/nedbat/coveragepy/issues",
+                        "homepage": None,
                         "releases": [
                             {
                                 "url": "https://files.pythonhosted.org/packages"
@@ -319,6 +324,7 @@ class ChannelProviderTests(unittest.TestCase):
                         "description": "Python _ssl module for Linux",
                         "author": "wbond",
                         "issues": "https://github.com/wbond/package_control/issues",
+                        "homepage": None,
                         "releases": [
                             {
                                 "url": "http://packagecontrol.io/ssl-linux.sublime-package",
@@ -337,6 +343,7 @@ class ChannelProviderTests(unittest.TestCase):
                         "description": "Python _ssl module for Sublime Text 2 on Windows",
                         "author": "wbond",
                         "issues": "https://github.com/wbond/package_control/issues",
+                        "homepage": None,
                         "releases": [
                             {
                                 "url": "http://packagecontrol.io/ssl-windows.sublime-package",
@@ -1432,7 +1439,7 @@ class ChannelProviderTests(unittest.TestCase):
                     "name": "package-from-repository-01",
                     "description": "This is a package",
                     "author": "test-user",
-                    "homepage": None,
+                    "homepage": TEST_FIXTURES_URI + "fixture-01/repository-03.json",
                     "issues": None,
                     "readme": None,
                     "donate": None,
@@ -1455,7 +1462,7 @@ class ChannelProviderTests(unittest.TestCase):
                     "name": "package-from-repository-03",
                     "description": "This package is used",
                     "author": "test-user",
-                    "homepage": None,
+                    "homepage": TEST_FIXTURES_URI + "fixture-01/repository-03.json",
                     "issues": None,
                     "readme": None,
                     "donate": None,
@@ -1478,7 +1485,7 @@ class ChannelProviderTests(unittest.TestCase):
                     "name": "package-from-repository-04",
                     "description": "This package is used",
                     "author": "test-user",
-                    "homepage": None,
+                    "homepage": TEST_FIXTURES_URI + "fixture-01/repository-04.json",
                     "issues": None,
                     "readme": None,
                     "donate": None,
@@ -1501,7 +1508,7 @@ class ChannelProviderTests(unittest.TestCase):
                     "name": "package-from-repository-05",
                     "description": "This package is used",
                     "author": "test-user",
-                    "homepage": None,
+                    "homepage": TEST_FIXTURES_URI + "fixture-01/repository-05.json",
                     "issues": None,
                     "readme": None,
                     "donate": None,
@@ -1524,7 +1531,7 @@ class ChannelProviderTests(unittest.TestCase):
                     "name": "package-from-repository-06",
                     "description": "This package is used",
                     "author": "test-user",
-                    "homepage": None,
+                    "homepage": TEST_FIXTURES_URI + "fixture-01/repository-06.json",
                     "issues": None,
                     "readme": None,
                     "donate": None,

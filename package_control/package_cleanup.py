@@ -6,15 +6,19 @@ import traceback
 
 from . import __version__, sys_path, text
 from .activity_indicator import ActivityIndicator
-from .automatic_upgrader import AutomaticUpgrader
+from .automatic_upgrader import upgrade_scheduler
 from .clear_directory import clear_directory, delete_directory
 from .console_write import console_write
+from .failures import Failures
+from .operation_lock import exclusive
 from .package_io import (
     create_empty_file,
     get_installed_package_path,
 )
 from .package_tasks import PackageTaskRunner
-from .show_error import show_error, show_message
+from .package_version import PackageVersion
+from .release_age import ReleaseAgePolicy
+from .show_error import report_result, show_error, show_message
 
 
 class PackageCleanup(threading.Thread, PackageTaskRunner):
@@ -46,6 +50,18 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
         self.updated_libraries = False
 
     def run(self):
+        """
+        Clean up, then hand over to automatic upgrades.
+
+        The upgrader is started afterwards and commands have to wait, so clean-up
+        doesn't consider packages, they are processing, to be pending operations.
+        """
+
+        self.cleanup()
+        upgrade_scheduler.start()
+
+    @exclusive
+    def cleanup(self):
         # This song and dance is necessary so Package Control doesn't try to clean
         # itself up, but also get properly marked as installed in the settings
         # Ensure we record the installation of Package Control itself
@@ -109,9 +125,6 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
 
         self.install_missing_libraries()
 
-        if self.manager.settings.get('auto_upgrade'):
-            AutomaticUpgrader(self.manager).run()
-
         # make sure to restore indexing state
         # note: required after Package Control upgrade
         self.resume_indexer()
@@ -142,7 +155,7 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
             message += ' Otherwise some packages may not work properly.'
 
         if message:
-            show_message('Sublime Text needs to be restarted %s.' % message)
+            show_message('Sublime Text needs to be restarted %s.', message)
 
     def cleanup_python_environments(self):
         """
@@ -159,7 +172,7 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
         cache2 = os.path.join(sys_path.cache_path(), "__pycache__", "data", "Lib", "python")
 
         supported_versions = sys_path.python_versions()
-        for pyver in ("3.3", "3.8", "3.13", "3.14"):
+        for pyver in ("3.3", "3.8", "3.14"):
             if pyver not in supported_versions:
                 pyver = pyver.replace(".", "")
                 clear_directory(libdir + pyver)
@@ -273,19 +286,30 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
             # Finish reinstalling packages that could not be upgraded due to in-use files
             reinstall_file = os.path.join(package_dir, 'package-control.reinstall')
             if os.path.exists(reinstall_file):
-                if not clear_directory(package_dir):
-                    self.failed_cleanup.add(package_name)
-                    create_empty_file(reinstall_file)
-                    console_write(
-                        '''
-                        Unable to clear package directory "%s" for re-install.
-                        A restart of your computer may be required to unlock files.
-                        ''',
-                        package_name
-                    )
+                result = self.manager.install_deferred_package(package_name)
+                if result is True:
+                    self.notification.discard({package_name})
 
-                elif not self.manager.install_package(package_name, unattended=True):
-                    create_empty_file(reinstall_file)
+                elif result is False:
+                    self.failed_cleanup.add(package_name)
+
+                else:
+                    # no archive was kept, so download it
+                    # Keep metadata of the replaced version, so it is still handled as upgrade.
+                    metadata_file = os.path.normcase(os.path.join(package_dir, 'package-metadata.json'))
+                    if not clear_directory(package_dir, {metadata_file}):
+                        self.failed_cleanup.add(package_name)
+                        create_empty_file(reinstall_file)
+                        console_write(
+                            '''
+                            Unable to clear package directory "%s" for re-install.
+                            A restart of your computer may be required to unlock files.
+                            ''',
+                            package_name
+                        )
+
+                    elif not self.reinstall_package(package_name):
+                        create_empty_file(reinstall_file)
 
             # Convert unpacked managed package into unmanaged package,
             # if folder name no longer matches original package name,
@@ -307,12 +331,39 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
                         package_name
                     )
 
-            except (OSError, KeyError, ValueError):
+            except (OSError, KeyError, TypeError, ValueError):
                 pass
 
             found_packages.add(package_name)
 
         return found_packages
+
+    def reinstall_package(self, package_name):
+        """
+        Complete an installation or upgrade, which was deferred to next start.
+
+        More recent releases may have been published since then. As the user didn't ask for them,
+        they need to be old enough, unless there is no other release to upgrade to.
+
+        :param package_name:
+            The name of the package to reinstall
+
+        :return:
+            The result of ``PackageManager.install_package()``
+        """
+
+        policy = ReleaseAgePolicy()
+
+        replaced_version = self.installed_version(package_name)
+        package = self.manager.registry.get_package(package_name)
+        if replaced_version and package:
+            min_age_policy = ReleaseAgePolicy.from_settings(self.manager.settings)
+            release = min_age_policy.newest_mature(package['releases'])
+            if release and PackageVersion(release['version']) > replaced_version:
+                policy = min_age_policy
+
+        with self.manager.restrict_releases(policy):
+            return self.install_package(package_name, unattended=True)
 
     def migrate_incompatible_packages(self, found_packages):
         """
@@ -335,6 +386,8 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
         if self.manager.settings.get('auto_migrate', True):
             available_packages = self.manager.registry.get_package_names()
             migrate_packages = incompatible_packages & available_packages
+            postponed_packages = set()
+            download_failures = Failures()
             if migrate_packages:
                 num_packages = len(migrate_packages)
                 if num_packages == 1:
@@ -352,7 +405,8 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
                     for package_name in sorted(migrate_packages, key=lambda s: s.lower()):
                         try:
                             progress.set_label('Migrating package {}...'.format(package_name))
-                            result = self.manager.install_package(package_name, unattended=True)
+                            self.manager.download_failures.clear()
+                            result = self.install_package(package_name, unattended=True)
                             if result is True:
                                 num_success += 1
 
@@ -361,19 +415,23 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
                                 reenable_packages.remove(package_name)
 
                             # handle as compatible if update didn't explicitly fail
-                            if result is not False:
+                            # Note: Never remove working copies, just because of e.g. being offline.
+                            if result is not False or self.manager.is_vcs_package(package_name):
                                 incompatible_packages.remove(package_name)
+                            elif self.manager.download_failures:
+                                download_failures.update(self.manager.download_failures)
+                                postponed_packages.add(package_name)
 
                         except Exception as e:
                             traceback.print_tb(e.__traceback__)
 
-                    if num_packages == 1:
-                        message = 'Package {} successfully migrated'.format(list(migrate_packages)[0])
-                    elif num_packages == num_success:
-                        message = 'All packages successfully migrated'
-                        console_write(message)
-                    else:
+                    if num_success < num_packages:
                         message = '{} of {} packages successfully migrated'.format(num_success, num_packages)
+                        console_write(message)
+                    elif num_packages == 1:
+                        message = 'Package {} successfully migrated'.format(list(migrate_packages)[0])
+                    else:
+                        message = 'All packages successfully migrated'
                         console_write(message)
 
                     if reenable_packages:
@@ -381,6 +439,18 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
                         self.reenable_packages({self.UPGRADE: reenable_packages})
 
                     progress.finish(message)
+
+            # a source, which couldn't be fetched, may provide a compatible release
+            if self.manager.registry.failures:
+                postponed_packages |= incompatible_packages
+
+            if postponed_packages:
+                incompatible_packages -= postponed_packages
+                report_result(
+                    'Unable to migrate incompatible packages, which are kept to try again at next start: {}'
+                    .format(', '.join(sorted(postponed_packages, key=lambda s: s.lower()))),
+                    self.manager.registry.failures.merged(download_failures)
+                )
 
         if incompatible_packages:
             self.remove_packages(incompatible_packages, package_kind='incompatible')
@@ -394,7 +464,7 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
 
                     It has been removed as migration was not possible!
                     ''',
-                    incompatible_packages
+                    next(iter(incompatible_packages))
                 )
             else:
                 message = text.format(

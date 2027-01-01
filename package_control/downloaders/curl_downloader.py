@@ -1,17 +1,24 @@
 import os
 import re
+import shutil
 import tempfile
 
 from ..ca_certs import get_ca_bundle_path
 from ..console_write import console_write
 from ..sys_path import shortpath
-from .basic_auth_downloader import BasicAuthDownloader
+from ..text import REDACTED, redact
+from .basic_auth_downloader import BasicAuthDownloader, strip_credentials
 from .caching_downloader import CachingDownloader
 from .cli_downloader import CliDownloader
 from .decoding_downloader import DecodingDownloader
-from .downloader_exception import DownloaderException
+from .downloader_exception import DownloaderException, NetworkException
 from .limiting_downloader import LimitingDownloader
 from .non_clean_exit_error import NonCleanExitError
+
+# exit codes, which are not caused by the network or the server:
+# unsupported protocol, failed initialization, malformed URL, write error,
+# read error, out of memory, bad argument and unreadable CA certificates
+LOCAL_ERRORS = {1, 2, 3, 23, 26, 27, 43, 77}
 
 
 class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, CachingDownloader, BasicAuthDownloader):
@@ -69,13 +76,33 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
             if cached:
                 return cached
 
-        self.tmp_file = tempfile.NamedTemporaryFile().name
+        # a private directory keeps other users from reading or replacing files
+        tmp_dir = tempfile.mkdtemp()
+        try:
+            self.tmp_file = os.path.join(tmp_dir, 'headers')
+            return self._download(url, error_message, timeout, tries)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def _download(self, url, error_message, timeout, tries):
+        """
+        Downloads a URL using ``self.tmp_file`` to receive the response headers
+        """
+
         command = [
             self.curl,
             '--connect-timeout',
             str(int(timeout)),
+            # Abort stalled transfers, but don't limit the duration of the whole
+            # download, as large packages may take a while on slow connections.
+            '--speed-limit',
+            '1',
+            '--speed-time',
+            # curl measures the speed once a second only, so it may abort healthy
+            # transfers, if less than 2 seconds are allowed.
+            str(max(2, int(timeout))),
             '-sSL',
-            '--tlsv1',
+            '--tlsv1.2',
             # We have to capture the headers to check for rate limit info
             '--dump-header',
             self.tmp_file
@@ -92,17 +119,21 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
         # will use that instead of HTTP-level encoding.
         request_headers['Accept-Encoding'] = self.supported_encodings()
 
+        # credentials are passed via stdin, as other users can see the arguments
+        secrets = []
+
         auth_string = self.get_auth_string(url)
         if auth_string:
-            command.extend(['-u', auth_string])
+            secrets.append(('user', auth_string))
 
         for name, value in request_headers.items():
             command.extend(['--header', "%s: %s" % (name, value)])
 
-        secure_url_match = re.match(r'^https://([^/#?]+)', url)
-        if secure_url_match is not None:
+        if url[:8].lower() == 'https://':
             bundle_path = shortpath(get_ca_bundle_path(self.settings))
             command.extend(['--cacert', bundle_path])
+            # don't follow redirects to unencrypted connections
+            command.extend(['--proto-redir', '=https'])
 
         debug = self.settings.get('debug')
         # We always trigger debug output so that we can detect certain errors
@@ -122,27 +153,44 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
                   proxy_username: %s
                   proxy_password: %s
                 ''',
-                (http_proxy, https_proxy, proxy_username, proxy_password)
+                (
+                    redact(http_proxy, self.settings), redact(https_proxy, self.settings),
+                    proxy_username, proxy_password and REDACTED
+                )
             )
 
         if http_proxy or https_proxy:
             command.append('--proxy-anyauth')
 
         if proxy_username or proxy_password:
-            command.extend(['-U', "%s:%s" % (proxy_username, proxy_password)])
+            secrets.append(('proxy-user', "%s:%s" % (proxy_username, proxy_password)))
+
+        config = None
+        if secrets:
+            command.extend(['--config', '-'])
+            config = self.encode_config(''.join(
+                '%s = "%s"\n' % (
+                    name,
+                    value.replace('\\', '\\\\').replace('"', '\\"').replace('\r', '\\r').replace('\n', '\\n')
+                )
+                for name, value in secrets
+            ))
 
         if http_proxy:
             os.putenv('http_proxy', http_proxy)
         if https_proxy:
             os.putenv('HTTPS_PROXY', https_proxy)
 
-        command.append(url)
+        # the URL must never be treated as an option
+        command.extend(['--', strip_credentials(url)])
 
         error_string = None
+        error_class = NetworkException
+        attempts = tries
         while tries > 0:
             tries -= 1
             try:
-                output = self.execute(command)
+                output = self.execute(command, input=config)
 
                 with open(self.tmp_file, 'r') as fobj:
                     headers_str = fobj.read()
@@ -212,6 +260,9 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
                         continue
 
                     download_error = 'HTTP error ' + code
+                    # a proxy, which requires authentication, prevents any connection
+                    if code != '407':
+                        error_class = DownloaderException
 
                 elif e.returncode == 7:
                     # If the user could not connect, check for ipv6 errors and
@@ -236,6 +287,12 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
                         command.insert(1, '-4')
                         continue
 
+                elif e.returncode == 2 and '--tlsv1.2' in command:
+                    # curl older than 7.34 doesn't know the option
+                    command[command.index('--tlsv1.2')] = '--tlsv1'
+                    tries += 1
+                    continue
+
                 elif e.returncode == 6:
                     download_error = 'URL error host not found'
 
@@ -250,11 +307,18 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
                         )
                     continue
 
+                if e.returncode in LOCAL_ERRORS:
+                    error_class = DownloaderException
+
                 error_string = '%s %s downloading %s.' % (error_message, download_error, url)
 
             break
 
-        raise DownloaderException(error_string)
+        if error_string is None:
+            plural = 's' if attempts > 1 else ''
+            error_string = '%s Timed out downloading %s after %d attempt%s.' % (error_message, url, attempts, plural)
+
+        raise error_class(error_string)
 
     def print_debug(self, sections):
         """
@@ -266,7 +330,7 @@ class CurlDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
 
         for section in sections:
             type = section['type']
-            indented_contents = section['contents'].replace("\n", "\n  ")
+            indented_contents = redact(section['contents'], self.settings).replace("\n", "\n  ")
             console_write(
                 '''
                 Curl HTTP Debug %s

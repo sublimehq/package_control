@@ -7,7 +7,7 @@ from .console_write import console_write
 from .show_error import show_error
 
 if os.name == 'nt':
-    from ctypes import windll, create_unicode_buffer
+    from ctypes import create_unicode_buffer, windll
 
 try:
     # Allow using this file on the website where the sublime
@@ -63,7 +63,7 @@ class Cli:
 
     cli_name = None
 
-    ok_returncodes = set([0])
+    ok_returncodes = {0}
 
     def __init__(self, binary_locations, debug):
         self.binary_locations = binary_locations
@@ -131,12 +131,7 @@ class Cli:
                 input = input.encode(encoding)
 
             binary_name = os.path.basename(args[0])
-            if re.search('git', binary_name):
-                is_vcs = True
-            elif re.search('hg', binary_name):
-                is_vcs = True
-            else:
-                is_vcs = False
+            is_vcs = re.search('git', binary_name) or re.search('hg', binary_name)
 
             output, error = proc.communicate(input, timeout=60.0)
             output = output.decode(encoding)
@@ -225,13 +220,13 @@ class Cli:
         """
 
         # Use the cached path
-        if self.cli_name in Cli.binary_paths:
-            return Cli.binary_paths[self.cli_name]
+        if name in Cli.binary_paths:
+            return Cli.binary_paths[name]
 
         check_binaries = []
 
-        # Use the settings first
-        if self.binary_locations:
+        # Use the settings first, they don't apply to helpers such as TortoisePlink
+        if self.binary_locations and os.path.splitext(name)[0] == self.cli_name:
             if not isinstance(self.binary_locations, list):
                 self.binary_locations = [self.binary_locations]
             check_binaries.extend(self.binary_locations)
@@ -265,7 +260,7 @@ class Cli:
                 '''
                 Looking for %s at: "%s"
                 ''',
-                (self.cli_name, '", "'.join(check_binaries))
+                (name, '", "'.join(check_binaries))
             )
 
         for path in check_binaries:
@@ -275,9 +270,9 @@ class Cli:
                         '''
                         Found %s at "%s"
                         ''',
-                        (self.cli_name, path)
+                        (name, path)
                     )
-                Cli.binary_paths[self.cli_name] = path
+                Cli.binary_paths[name] = path
                 return path
 
         if self.debug:
@@ -285,6 +280,6 @@ class Cli:
                 '''
                 Could not find %s on your machine
                 ''',
-                self.cli_name
+                name
             )
         return None

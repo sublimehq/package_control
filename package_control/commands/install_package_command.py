@@ -4,9 +4,7 @@ import sublime
 import sublime_plugin
 
 from ..activity_indicator import ActivityIndicator
-from ..console_write import console_write
 from ..package_tasks import PackageTaskRunner
-from ..show_error import show_message
 
 
 class InstallPackageCommand(sublime_plugin.ApplicationCommand):
@@ -24,17 +22,7 @@ class InstallPackageCommand(sublime_plugin.ApplicationCommand):
             with ActivityIndicator('Loading packages...') as progress:
                 tasks = installer.create_package_tasks(actions=(installer.INSTALL, installer.OVERWRITE))
                 if not tasks:
-                    message = 'There are no packages available for installation'
-                    console_write(message)
-                    progress.finish(message)
-                    show_message(
-                        '''
-                        %s
-
-                        Please see https://packages.sublimetext.com/docs for help
-                        ''',
-                        message
-                    )
+                    installer.report_unavailable('installation', progress)
                     return
 
             def on_done(picked):
@@ -42,7 +30,7 @@ class InstallPackageCommand(sublime_plugin.ApplicationCommand):
                     return
 
                 def worker(task):
-                    with ActivityIndicator('Installing package %s' % task.package_name) as progress:
+                    with ActivityIndicator('Installing package {}'.format(task.package_name)) as progress:
                         installer.run_install_tasks([task], progress)
 
                 threading.Thread(target=worker, args=[tasks[picked]]).start()

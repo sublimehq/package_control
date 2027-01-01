@@ -3,22 +3,27 @@ name: CI
 on:
   push:
     branches:
-      - '**'
-    tags-ignore:
-      - '**'
-    paths:
-      - '.github/workflows/ci.yml'
-      - 'package_control/**/*.py'
+      - master
+      - st3
+      - five-point-oh/**
+    paths-ignore:
+      - '**.md'
+      - 'messages/**'
+      - 'messages.json'
+  pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'messages/**'
+      - 'messages.json'
   workflow_dispatch:
 
-jobs:
-  cancel-previous-runs:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: styfle/cancel-workflow-action@0.13.0
+# Cancel previous runs of the same branch or pull request
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
+jobs:
   test-all:
-    needs: cancel-previous-runs
     name: UnitTests on ST${{ matrix.st-version }} ${{ matrix.os }} ${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -39,6 +44,22 @@ jobs:
         with:
           package-name: Package Control
           sublime-text-version: ${{ matrix.st-version }}
+          install-package-control: false
+      # Package Control is active, while it is being tested. Prevent its start-up
+      # clean-up from installing, upgrading or removing packages in the meantime.
+      - name: Disable package operations at start-up
+        shell: bash
+        run: |
+          mkdir -p "$SUBLIME_TEXT_PACKAGES/User"
+          cat > "$SUBLIME_TEXT_PACKAGES/User/Package Control.sublime-settings" <<'EOF'
+          {
+            "auto_migrate": false,
+            "auto_upgrade": false,
+            "install_missing": false,
+            "remove_orphaned": false,
+            "submit_usage": false
+          }
+          EOF
       - uses: SublimeText/UnitTesting/actions/run-tests@v1
         with:
           package-name: Package Control
@@ -48,9 +69,9 @@ jobs:
           BB_PASS: ${{ secrets.BB_PASS }}
 
   lint:
-    needs: cancel-previous-runs
     name: Check Code Style
-    runs-on: ubuntu-latest
+    # Python 3.8 is not available on Ubuntu 26.04+
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v5

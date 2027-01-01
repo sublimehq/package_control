@@ -1,6 +1,7 @@
 import os
-import sublime
 import sys
+
+import sublime
 
 # Ensure compatibility with python 3.3 to 3.14+
 if sys.version_info > (3, 8):
@@ -13,29 +14,29 @@ prefix2 = "package_control."    # sub modules of package_control namespace packa
 for module_name in [
     module_name
     for module_name in sys.modules
-    if (module_name.startswith(prefix1) or module_name.startswith(prefix2)) and module_name != __name__
+    if (module_name.startswith((prefix1, prefix2))) and module_name != __name__
 ]:
     del sys.modules[module_name]
 del prefix1
 del prefix2
 
+from .package_control import text
 from .package_control.package_io import (
     get_installed_package_path,
     get_package_dir,
-    regular_file_exists
+    regular_file_exists,
 )
-from .package_control import text
 
 has_packed = os.path.exists(get_installed_package_path('Package Control'))
 has_unpacked = regular_file_exists('Package Control', 'plugin.py')
 
 # Ensure least requires ST version
-if int(sublime.version()) < 3143:
+if int(sublime.version()) < 3143 or sys.version_info[:2] not in ((3, 3), (3, 8), (3, 14)):
     message = text.format(
         '''
         Package Control
 
-        This package requires at least Sublime Text 3143.
+        This package requires at least Sublime Text 3143 and python 3.3, 3.8 or 3.14.
 
         Please consider updating ST or remove Package Control.
         '''
@@ -148,7 +149,10 @@ else:
 
     # Normal execution will finish setting up the package
     else:
+        from .package_control.automatic_upgrader import upgrade_scheduler
         from .package_control.commands import *  # noqa
+        from .package_control.operation_lock import operation_lock
+        from .package_control.update_notification import UpdateStatusListener  # noqa
 
         def plugin_loaded():
             """
@@ -161,3 +165,11 @@ else:
 
             from .package_control.bootstrap import bootstrap
             bootstrap()
+
+        def plugin_unloaded():
+            """
+            Don't leave background threads behind, if plugin is reloaded
+            """
+
+            upgrade_scheduler.stop()
+            operation_lock.close()

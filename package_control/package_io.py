@@ -1,4 +1,5 @@
 import os
+import re
 import zipfile
 
 from . import sys_path
@@ -24,10 +25,59 @@ def create_empty_file(filename):
         open(filename, 'xb').close()
     except FileExistsError:
         pass
-    except (OSError, IOError) as e:
+    except OSError as e:
         console_write('Unable to create %s: %s', (filename, e))
         return False
     return True
+
+
+def is_valid_file_name(name):
+    """
+    Whether a name of an untrusted source can be used as file or folder name
+
+    Such a name can't refer to anything else than a child of its folder, on any
+    platform.
+
+    :param name:
+        The unicode name
+
+    :return:
+        A bool
+    """
+
+    # Note: Windows removes trailing dots and spaces from file names
+    return (
+        isinstance(name, str)
+        and name != ''
+        and name == name.rstrip('. ')
+        and not any(c in name for c in '/\\:*?"<>|\0')
+    )
+
+
+def is_valid_package_name(name):
+    """
+    Whether a package of an untrusted source may be installed with the name
+
+    Names must not refer to other folders than the package's own one, neither
+    on case insensitive filesystems nor on Windows.
+
+    :param name:
+        The unicode name of the package
+
+    :return:
+        A bool
+    """
+
+    if not is_valid_file_name(name):
+        return False
+
+    # the user's settings and variants of Package Control's own folder
+    lower_name = name.casefold()
+    if lower_name == 'user' or lower_name == 'package control' and name != 'Package Control':
+        return False
+
+    # reserved device names of Windows
+    return not re.match(r'(con|prn|aux|nul|com[0-9]|lpt[0-9]) *(\.|$)', lower_name)
 
 
 def list_sublime_package_dirs(path, include_hidden=False):
@@ -88,9 +138,12 @@ def list_sublime_package_files(path, include_hidden=False):
             if not os.path.isfile(file_path):
                 continue
             if not include_hidden:
-                with zipfile.ZipFile(file_path) as fobj:
-                    if '.hidden-sublime-package' in fobj.NameToInfo:
-                        continue
+                try:
+                    with zipfile.ZipFile(file_path) as fobj:
+                        if '.hidden-sublime-package' in fobj.NameToInfo:
+                            continue
+                except (OSError, zipfile.BadZipfile):
+                    pass
             yield name
 
     except FileNotFoundError:
@@ -114,7 +167,8 @@ def read_package_file(package, relative_path, binary=False):
         A unicode or byte string (depending on value if binary param) or False on error
     """
 
-    if relative_path is None:
+    # there is no package with a name referring to anything else
+    if relative_path is None or not sys_path.is_child_name(package):
         return False
 
     if regular_file_exists(package, relative_path):
@@ -138,7 +192,7 @@ def package_file_exists(package, relative_path):
         A bool - if the file exists
     """
 
-    if relative_path is None:
+    if relative_path is None or not sys_path.is_child_name(package):
         return False
 
     return regular_file_exists(package, relative_path) or zip_file_exists(package, relative_path)
@@ -155,7 +209,7 @@ def get_package_cache_dir(package):
         The full filesystem path to the package's cache directory
     """
 
-    return os.path.join(sys_path.cache_path(), package)
+    return sys_path.child_path(sys_path.cache_path(), package)
 
 
 def get_package_module_cache_dir(package):
@@ -171,7 +225,7 @@ def get_package_module_cache_dir(package):
         The full filesystem path to the package's python module cache directory
     """
 
-    return os.path.join(sys_path.python_packages_cache_path(), package)
+    return sys_path.child_path(sys_path.python_packages_cache_path(), package)
 
 
 def get_package_dir(package):
@@ -185,7 +239,7 @@ def get_package_dir(package):
         The full filesystem path to the package directory
     """
 
-    return os.path.join(sys_path.packages_path(), package)
+    return sys_path.child_path(sys_path.packages_path(), package)
 
 
 def get_installed_package_path(package):
@@ -199,16 +253,41 @@ def get_installed_package_path(package):
         The full filesystem path to the sublime-package file
     """
 
-    return os.path.join(sys_path.installed_packages_path(), package + '.sublime-package')
+    return sys_path.child_path(sys_path.installed_packages_path(), package) + '.sublime-package'
+
+
+def _get_regular_file_path(package, relative_path):
+    """
+    :return:
+        The path of a file of an unpacked package or ``None``, if
+        ``relative_path`` refers to anything outside of the package
+    """
+
+    package_dir = get_package_dir(package)
+    try:
+        # Note: `/` must be replaced on Windows, as it isn't supported by paths beginning with `\\?\`.
+        return sys_path.longpath(sys_path.safe_join(package_dir, relative_path))
+    except ValueError:
+        return None
 
 
 def _read_regular_file(package, relative_path, binary=False):
-    package_dir = get_package_dir(package)
-    file_path = os.path.join(package_dir, relative_path)
+    file_path = _get_regular_file_path(package, relative_path)
 
     mode, encoding = ('rb', None) if binary else ('r', 'utf-8')
-    with open(file_path, mode=mode, encoding=encoding) as fobj:
-        return fobj.read()
+    try:
+        with open(file_path, mode=mode, encoding=encoding) as fobj:
+            return fobj.read()
+
+    except (OSError, UnicodeDecodeError) as e:
+        console_write(
+            '''
+            Unable to read file "%s" of package %s: %s
+            ''',
+            (relative_path, package, e)
+        )
+
+    return False
 
 
 def _read_zip_file(package, relative_path, binary=False):
@@ -236,7 +315,7 @@ def _read_zip_file(package, relative_path, binary=False):
             package
         )
 
-    except (IOError):
+    except (OSError):
         console_write(
             '''
             Unable to read file from sublime-package file for %s due to an
@@ -258,9 +337,8 @@ def _read_zip_file(package, relative_path, binary=False):
 
 
 def regular_file_exists(package, relative_path):
-    package_dir = get_package_dir(package)
-    file_path = os.path.join(package_dir, relative_path)
-    return os.path.exists(file_path)
+    file_path = _get_regular_file_path(package, relative_path)
+    return file_path is not None and os.path.exists(file_path)
 
 
 def zip_file_exists(package, relative_path):

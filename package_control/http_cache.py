@@ -1,13 +1,21 @@
 import os
 import time
+from threading import Lock
 
 from . import sys_path
+from .console_write import console_write
+
+_lock = Lock()
+"""Prevent concurrent downloads of an URL from writing or replacing an entry while it is used"""
 
 
 class HttpCache:
 
     """
     A data store for caching HTTP response data.
+
+    An unusable cache must not let downloads fail. So unreadable entries are
+    treated as missing and only ``set()`` raises ``OSError``.
     """
 
     def __init__(self, ttl):
@@ -31,7 +39,7 @@ class HttpCache:
         try:
             cache_file = os.path.join(self.base_path, key)
             return time.time() - os.stat(cache_file).st_mtime
-        except FileNotFoundError:
+        except OSError:
             return 2 ** 32
 
     def touch(self, key):
@@ -46,12 +54,12 @@ class HttpCache:
         try:
             cache_file = os.path.join(self.base_path, key)
             os.utime(cache_file, (now, now))
-        except FileNotFoundError:
+        except OSError:
             pass
         try:
             cache_file = os.path.join(self.base_path, key + '.info')
             os.utime(cache_file, (now, now))
-        except FileNotFoundError:
+        except OSError:
             pass
 
     def prune(self):
@@ -92,10 +100,13 @@ class HttpCache:
             # NOTE: try to rely on OS updating access time (`os.stat(path).st_atime`)
             # os.utime(cache_file)
 
-            with open(cache_file, 'rb') as fobj:
+            with _lock, open(cache_file, 'rb') as fobj:
                 return fobj.read()
 
         except FileNotFoundError:
+            return False
+        except OSError as e:
+            console_write('Unable to read HTTP cache: %s', e)
             return False
 
     def has(self, key):
@@ -127,5 +138,17 @@ class HttpCache:
         """
 
         cache_file = os.path.join(self.base_path, key)
-        with open(cache_file, 'wb') as f:
-            f.write(content)
+        temp_file = cache_file + '.tmp'
+        with _lock:
+            try:
+                with open(temp_file, 'wb') as f:
+                    f.write(content)
+                # Replace the entry at once, as an incomplete one would be used
+                # as long as the server reports its content to be unmodified.
+                os.replace(temp_file, cache_file)
+            except OSError:
+                try:
+                    os.remove(temp_file)
+                except OSError:
+                    pass
+                raise

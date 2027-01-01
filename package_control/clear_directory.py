@@ -25,6 +25,9 @@ def clear_directory(directory, ignored_files=None, ignore_errors=True):
     """
     Tries to delete all files and folders from a directory
 
+    Symlinks are removed without touching their targets. Nothing is deleted,
+    if the directory itself is a symlink.
+
     :param directory:
         The normalized absolute path to the folder to be cleared
 
@@ -58,7 +61,17 @@ def clear_directory(directory, ignored_files=None, ignore_errors=True):
 
     was_exception = False
 
+    # Don't follow symlinks or junctions to avoid deleting files outside of `directory`.
+    #
+    # Parents of `directory` are resolved in advance as users may symlink ST's data directory
+    # or any of its sub-directories. Otherwise nothing would be deleted within them.
+    real_directory = os.path.join(os.path.realpath(os.path.dirname(directory)), os.path.basename(directory))
+
     for root, dirs, files in os.walk(directory, topdown=False):
+        real_root = real_directory + root[len(directory):]
+        if os.path.normcase(real_root) != os.path.normcase(os.path.realpath(root)):
+            continue
+
         try:
             for f in files:
                 path = os.path.normcase(os.path.join(root, f))

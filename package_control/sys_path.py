@@ -1,9 +1,10 @@
 import os
+import re
 import sys
 
 import sublime
 
-PREFIX = '\\\\?\\' if sys.platform == 'win32' else ''
+PREFIX, UNC_PREFIX = ('\\\\?\\', '\\\\?\\UNC\\') if sys.platform == 'win32' else ('', '')
 
 __executable_path = sublime.executable_path()
 if not __executable_path:
@@ -65,7 +66,7 @@ if __installed_packages_path is None:
 
     if __data_path:
         for __leaf in ('Sublime Text Development', 'Sublime Text 3 Development'):
-            if sys.platform not in set(('win32', 'darwin')):
+            if sys.platform not in {'win32', 'darwin'}:
                 __leaf = __leaf.lower().replace(' ', '-')
             __data_path = os.path.join(__data_path, __leaf)
             __installed_packages_path = os.path.join(__data_path, 'Installed Packages')
@@ -77,20 +78,6 @@ if __installed_packages_path is None:
 
 assert __data_path
 
-if PREFIX:
-    __data_path = PREFIX + __data_path
-    __default_packages_path = PREFIX + __default_packages_path
-    __installed_packages_path = PREFIX + __installed_packages_path
-    __packages_path = PREFIX + __packages_path
-
-__cache_path = None
-__package_control_cache_path = None
-__python_libs_cache_path = None
-__python_packages_cache_path = None
-__trash_path = os.path.join(__data_path, "Trash")
-__user_config_path = os.path.join(__packages_path, 'User')
-__is_portable = __data_path == os.path.join(os.path.dirname(__executable_path), "Data")
-
 
 def add_dependency(name, first=False):
     """
@@ -101,7 +88,6 @@ def add_dependency(name, first=False):
 
     2. Some plugins such as AutomaticPackageReloader make use of it, too.
     """
-    pass
 
 
 def python_versions():
@@ -127,7 +113,7 @@ def cache_path():
         cache_path = sublime.cache_path()
         if not cache_path:
             raise RuntimeError("ST API error: cache_path() returned None!")
-        __cache_path = PREFIX + sublime.cache_path()
+        __cache_path = longpath(sublime.cache_path())
 
     return str(__cache_path)
 
@@ -174,7 +160,7 @@ def lib_paths():
             if st_version >= 4203:
                 lib_paths.cache["3.14"] = os.path.join(__data_path, "Lib", "python314")
             elif st_version >= 4201:
-                lib_paths.cache["3.13"] = os.path.join(__data_path, "Lib", "python313")
+                raise ValueError("Unsupported ST build!")
             elif st_version >= 4000:
                 lib_paths.cache["3.8"] = os.path.join(__data_path, "Lib", "python38")
         else:
@@ -321,13 +307,17 @@ def longpath(path):
     :returns:
         A normalized path string
     """
-
     if PREFIX:
-        special_prefixes = (PREFIX, '\\\\.\\')
-        if path.startswith(special_prefixes):
-            return os.path.normpath(path.replace('/', '\\'))
-        return PREFIX + os.path.normpath(path)
-    return os.path.normpath(path)
+        # Older python versions don't normalize already prefixed paths.
+        path = shortpath(path.replace('/', '\\'))
+
+    path = os.path.normpath(path)
+
+    if PREFIX and not path.startswith('\\\\.\\'):
+        if path.startswith('\\\\'):
+            return UNC_PREFIX + path[2:]
+        return PREFIX + path
+    return path
 
 
 def shortpath(path):
@@ -340,4 +330,114 @@ def shortpath(path):
     :returns:
         An unprefixed path string
     """
-    return path[len(PREFIX):] if path.startswith(PREFIX) else path
+    if PREFIX:
+        if path.startswith(UNC_PREFIX):
+            return '\\\\' + path[len(UNC_PREFIX):]
+        if path.startswith(PREFIX):
+            return path[len(PREFIX):]
+    return path
+
+
+def split_path(path):
+    """
+    Split a relative path of an untrusted source into its components
+
+    Both separators are recognized on all platforms, as the path may have been
+    created on any of them.
+
+    :param path:
+        A relative path
+
+    :returns:
+        A list of components, without empty and "." ones
+
+    :raises:
+        ValueError, if the path is absolute or may refer to a parent directory
+    """
+    parts = re.split(r'[/\\]', path)
+    if len(parts) > 1 and not parts[0]:
+        raise ValueError('Absolute path: {!r}'.format(path))
+
+    parts = [part for part in parts if part not in ('', '.')]
+    for part in parts:
+        # Windows may ignore trailing dots and spaces, so ".. " is unsafe, too
+        if not part.rstrip('. ') or '\0' in part or re.match(r'[a-zA-Z]:\Z', part) or os.path.splitdrive(part)[0]:
+            raise ValueError('Unsafe path: {!r}'.format(path))
+
+    return parts
+
+
+def safe_join(root, path):
+    """
+    Join a folder and a relative path of an untrusted source
+
+    :param root:
+        The absolute path of the folder
+
+    :param path:
+        The relative path of a file or folder within ``root``
+
+    :returns:
+        An absolute path within ``root``
+
+    :raises:
+        ValueError, if the path doesn't refer to anything within ``root``
+    """
+    parts = split_path(path)
+    if not parts:
+        raise ValueError('Unsafe path: {!r}'.format(path))
+    return os.path.join(root, *parts)
+
+
+def is_child_name(name):
+    """
+    Whether a name refers to a direct child of whatever folder it is joined with
+
+    :param name:
+        A file or folder name
+
+    :returns:
+        A bool
+    """
+    return (
+        name not in ('', os.curdir, os.pardir)
+        and '\0' not in name
+        and os.path.basename(name) == name
+        and not os.path.splitdrive(name)[0]
+    )
+
+
+def child_path(root, name):
+    """
+    Join a folder and the name of one of its direct children
+
+    :param root:
+        The absolute path of the folder
+
+    :param name:
+        The name of a file or folder in ``root``
+
+    :returns:
+        An absolute path
+
+    :raises:
+        ValueError, if the name refers to anything else
+    """
+    if not is_child_name(name):
+        raise ValueError('Unsafe name: {!r}'.format(name))
+    return os.path.join(root, name)
+
+
+if PREFIX:
+    __data_path = longpath(__data_path)
+    __default_packages_path = longpath(__default_packages_path)
+    __installed_packages_path = longpath(__installed_packages_path)
+    __packages_path = longpath(__packages_path)
+
+__cache_path = None
+__package_control_cache_path = None
+__python_libs_cache_path = None
+__python_packages_cache_path = None
+__trash_path = os.path.join(__data_path, "Trash")
+__user_config_path = os.path.join(__packages_path, 'User')
+__is_portable = __data_path == os.path.join(os.path.dirname(__executable_path), "Data")

@@ -192,8 +192,18 @@ class CachingDownloader:
                 (url, cache.path(key))
             )
 
-        cache.set(info_key, struct_json.encode('utf-8'))
-        cache.set(key, content)
+        try:
+            # content first, so a new ETag is never stored for outdated content
+            cache.set(key, content)
+            cache.set(info_key, struct_json.encode('utf-8'))
+        except OSError as e:
+            # the download itself succeeded, so it must not fail
+            console_write(
+                '''
+                Unable to cache %s: %s
+                ''',
+                (url, e)
+            )
 
         return content
 

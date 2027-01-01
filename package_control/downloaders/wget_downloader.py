@@ -1,16 +1,18 @@
 import os
 import re
+import shutil
 import sys
 import tempfile
 
 from ..ca_certs import get_ca_bundle_path
 from ..console_write import console_write
 from ..sys_path import shortpath
-from .basic_auth_downloader import BasicAuthDownloader
+from ..text import REDACTED, redact
+from .basic_auth_downloader import BasicAuthDownloader, strip_credentials
 from .caching_downloader import CachingDownloader
 from .cli_downloader import CliDownloader
 from .decoding_downloader import DecodingDownloader
-from .downloader_exception import DownloaderException
+from .downloader_exception import DownloaderException, NetworkException
 from .limiting_downloader import LimitingDownloader
 from .non_clean_exit_error import NonCleanExitError
 from .non_http_error import NonHttpError
@@ -41,7 +43,7 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
 
         pass
 
-    def download(self, url, error_message, timeout, tries):
+    def download(self, url, error_message, timeout, tries, redirects=10):
         """
         Downloads a URL and returns the contents
 
@@ -59,6 +61,9 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
             The int number of times to try and download the URL in the case of
             a timeout or HTTP 503 error
 
+        :param redirects:
+            The number of redirects to follow, if credentials are sent
+
         :raises:
             RateLimitException: when a rate limit is hit
             DownloaderException: when any other download error occurs
@@ -72,15 +77,32 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
             if cached:
                 return cached
 
-        self.tmp_file = tempfile.NamedTemporaryFile().name
+        # a private directory keeps other users from reading or replacing files
+        tmp_dir = tempfile.mkdtemp()
+        try:
+            self.tmp_file = os.path.join(tmp_dir, 'wget.log')
+            return self._download(tmp_dir, url, error_message, timeout, tries, redirects)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def _download(self, tmp_dir, url, error_message, timeout, tries, redirects):
+        """
+        Downloads a URL using ``self.tmp_file`` to receive wget's log
+        """
+
         command = [
             self.wget,
-            '--connect-timeout=' + str(int(timeout)),
+            # applies to resolving, connecting and each read
+            '--timeout=' + str(int(timeout)),
+            # Wget tries 20 times by default, which takes far longer than the
+            # timeout. One retry is needed, as wget also re-uses connections,
+            # which the server has closed.
+            '--tries=2',
             '-o',
             self.tmp_file,
             '-O',
             '-',
-            '--secure-protocol=TLSv1'
+            '--secure-protocol=TLSv1_2'
         ]
 
         user_agent = self.settings.get('user_agent')
@@ -96,15 +118,25 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
         }
         request_headers = self.add_conditional_headers(url, request_headers)
 
+        # credentials are passed via wgetrc, as other users can see the arguments
+        secrets = []
+
         username, password = self.get_username_password(url)
-        if username and password:
-            command.extend(['--user=%s' % username, '--password=%s' % password])
+        if username and password is not None:
+            if username == username.strip() and password == password.strip():
+                secrets.extend([('user', username), ('password', password)])
+            else:
+                # wgetrc can't express leading or trailing spaces, but base64 can
+                header = self.build_auth_header(url)['Authorization']
+                secrets.append(('header', 'Authorization: ' + header))
+            # wget would send the credentials to any redirect target asking for them
+            command.append('--max-redirect=0')
 
         for name, value in request_headers.items():
             command.extend(['--header', "%s: %s" % (name, value)])
 
-        secure_url_match = re.match(r'^https://([^/#?]+)', url)
-        if secure_url_match is not None:
+        secure_url = url[:8].lower() == 'https://'
+        if secure_url:
             bundle_path = shortpath(get_ca_bundle_path(self.settings))
             command.append('--ca-certificate=' + bundle_path)
 
@@ -120,9 +152,9 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
         proxy_password = self.settings.get('proxy_password')
 
         if proxy_username:
-            command.append("--proxy-user=%s" % proxy_username)
+            secrets.append(('proxy_user', proxy_username))
         if proxy_password:
-            command.append("--proxy-password=%s" % proxy_password)
+            secrets.append(('proxy_password', proxy_password))
 
         if self.debug:
             console_write(
@@ -133,23 +165,45 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
                   proxy_username: %s
                   proxy_password: %s
                 ''',
-                (http_proxy, https_proxy, proxy_username, proxy_password)
+                (
+                    redact(http_proxy, self.settings), redact(https_proxy, self.settings),
+                    proxy_username, proxy_password and REDACTED
+                )
             )
 
-        command.append(url)
+        # the URL must never be treated as an option
+        command.extend(['--', strip_credentials(url)])
 
         if http_proxy:
             os.putenv('http_proxy', http_proxy)
         if https_proxy:
             os.putenv('https_proxy', https_proxy)
 
+        env = None
+        if secrets:
+            env = os.environ.copy()
+            env['WGETRC'] = os.path.join(tmp_dir, 'wgetrc')
+            self.write_wgetrc(env['WGETRC'], secrets)
+            # values set via `os.putenv()` are not part of `os.environ`
+            if http_proxy:
+                env['http_proxy'] = http_proxy
+            if https_proxy:
+                env['https_proxy'] = https_proxy
+
         error_string = None
+        error_class = NetworkException
+        attempts = tries
         while tries > 0:
             tries -= 1
             try:
-                result = self.execute(command)
+                result = self.execute(command, env=env)
 
                 general, headers = self.parse_output(True)
+                # wget can't be told not to follow such redirects, so discard the result
+                if secure_url and re.search(r'(?:^|, )(?:http|ftp):', headers.get('location', ''), re.I):
+                    raise DownloaderException(
+                        '%s Refusing redirect to unencrypted connection downloading %s.' % (error_message, url)
+                    )
                 encoding = headers.get('content-encoding')
                 result = self.decode_response(encoding, result)
 
@@ -157,14 +211,30 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
 
                 return result
 
-            except (NonCleanExitError):
+            except (NonCleanExitError) as e:
+                e_returncode = e.returncode
+
+                secure_option = '--secure-protocol=TLSv1_2'
+                if e.returncode == 2 and secure_option in command:
+                    # wget older than 1.16.1 doesn't know the value
+                    command[command.index(secure_option)] = '--secure-protocol=TLSv1'
+                    tries += 1
+                    continue
 
                 try:
                     general, headers = self.parse_output(False)
+                    # wget doesn't report e.g. read timeouts, if it is quiet
+                    if e.returncode == 4 and general['status'] == 200:
+                        raise NonHttpError('Connection failed or timed out')
                     self.handle_rate_limit(headers, url)
 
                     if general['status'] == 304:
                         return self.cache_result('get', url, general['status'], headers, None)
+
+                    location = headers.get('location')
+                    if username and password and location and general['status'] in (301, 302, 303, 307, 308):
+                        location = self.resolve_redirect(url, location, redirects)
+                        return self.download(location, error_message, timeout, tries + 1, redirects - 1)
 
                     if general['status'] == 503 and tries != 0:
                         # GitHub and BitBucket seem to rate limit via 503
@@ -178,6 +248,9 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
                         continue
 
                     download_error = 'HTTP error %s' % general['status']
+                    # a proxy, which requires authentication, prevents any connection
+                    if general['status'] != 407:
+                        error_class = DownloaderException
 
                 except (NonHttpError) as e:
 
@@ -194,11 +267,44 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
                             )
                         continue
 
+                    # parse errors and file I/O errors
+                    if e_returncode in (2, 3):
+                        error_class = DownloaderException
+
                 error_string = '%s %s downloading %s.' % (error_message, download_error, url)
 
             break
 
-        raise DownloaderException(error_string)
+        if error_string is None:
+            plural = 's' if attempts > 1 else ''
+            error_string = '%s Timed out downloading %s after %d attempt%s.' % (error_message, url, attempts, plural)
+
+        raise error_class(error_string)
+
+    def write_wgetrc(self, path, options):
+        """
+        Writes a startup file, which extends the user's one
+
+        :param path:
+            The filesystem path of the file to create
+
+        :param options:
+            A list of ``(command, value)`` tuples
+        """
+
+        user_wgetrc = os.environ.get('WGETRC') or os.path.join(os.path.expanduser('~'), '.wgetrc')
+        try:
+            with open(user_wgetrc, 'rb') as fobj:
+                content = fobj.read()
+        except OSError:
+            content = b''
+
+        lines = ''.join(
+            '%s = %s\n' % (name, value.replace('\r', '').replace('\n', ''))
+            for name, value in options
+        )
+        with open(path, 'wb') as fobj:
+            fobj.write(content + b'\n' + self.encode_config(lines))
 
     def supports_ssl(self):
         """
@@ -294,7 +400,7 @@ class WgetDownloader(CliDownloader, DecodingDownloader, LimitingDownloader, Cach
                     else:
                         header_lines.append(line)
 
-                console_write('  %s', line, prefix=False)
+                console_write('  %s', redact(line, self.settings), prefix=False)
                 last_section = section
 
         else:

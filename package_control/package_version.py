@@ -32,10 +32,7 @@ class PackageVersion(PEP440Version):
         # Store original version string with `v` trimmed to maintain backward compatibility
         # with regards to not normalize it.
         # The one and only use case is to keep existing CI tests working without change.
-        if ver[0] == 'v':
-            self._str = ver[1:]
-        else:
-            self._str = ver
+        self._str = ver[1:] if ver.startswith("v") else ver
 
         # We prepend 0 to all date-based version numbers so that developers
         # may switch to explicit versioning from GitHub/GitLab/BitBucket
@@ -93,6 +90,29 @@ def version_match_prefix(version, filter_prefix):
     return None
 
 
+def parse_version(version, version_class=PackageVersion):
+    """
+    Parse a version read from a file, which may contain anything
+
+    :param version:
+        The value to parse
+
+    :param version_class:
+        The class or function to create the version object with
+
+    :return:
+        The version object or ``None``, if it is not a valid version
+    """
+
+    if not isinstance(version, str):
+        return None
+
+    try:
+        return version_class(version)
+    except ValueError:
+        return None
+
+
 def version_sort(sortable, *fields, **kwargs):
     """
     Sorts a list that is a list of versions, or dicts with a 'version' key.
@@ -115,7 +135,7 @@ def version_sort(sortable, *fields, **kwargs):
     def _version_sort_key(item):
         if isinstance(item, dict):
             if "version" not in item:
-                raise TypeError("%s is not a package or library release" % item)
+                raise TypeError("{} is not a package or library release".format(item))
             result = PackageVersion(item["version"])
             if fields:
                 result = (result,)

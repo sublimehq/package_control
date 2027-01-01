@@ -1,5 +1,69 @@
+import html
 import re
 from textwrap import dedent
+
+REDACTED = '[redacted]'
+
+
+def redact_urls(string):
+    """
+    Removes credentials from URLs
+
+    :param string:
+        The text, which may contain URLs
+
+    :return:
+        The text without credentials
+    """
+
+    return re.sub(r'://[^/?#\s]*@', '://{}@'.format(REDACTED), string)
+
+
+def redact(string, settings=None):
+    """
+    Removes credentials from debug output
+
+    :param string:
+        The string to be written to the console
+
+    :param settings:
+        A dict of the various Package Control settings, whose passwords are
+        removed, no matter where they appear.
+
+    :return:
+        The string without credentials
+    """
+
+    if not isinstance(string, str):
+        return string
+
+    # values of HTTP headers, but keep the authentication scheme
+    string = re.sub(
+        r'(?i)((?:proxy-)?authorization[ \t]*:(?:[ \t]*(?:basic|bearer|digest|negotiate|ntlm|token))?)[ \t]*[^\r\n]+',
+        r'\1 ' + REDACTED,
+        string
+    )
+    string = redact_urls(string)
+
+    if settings:
+        passwords = [settings.get('proxy_password')]
+        # proxies may be specified without scheme, which `redact_urls()` misses
+        for key in ('http_proxy', 'https_proxy'):
+            proxy = settings.get(key)
+            if isinstance(proxy, str):
+                userinfo = proxy.split('://', 1)[-1].split('/', 1)[0].rpartition('@')[0]
+                passwords.append(userinfo.partition(':')[2])
+        basic_auth = settings.get('http_basic_auth')
+        if isinstance(basic_auth, dict):
+            passwords.extend(
+                value[1] for value in basic_auth.values()
+                if isinstance(value, (list, tuple)) and len(value) == 2
+            )
+        for password in passwords:
+            if password and isinstance(password, str):
+                string = string.replace(password, REDACTED)
+
+    return string
 
 
 def format(string, params=None, strip=True, indent=None):
@@ -28,6 +92,8 @@ def format(string, params=None, strip=True, indent=None):
     """
 
     output = string
+    if not output:
+        return ''
 
     # Only dedent if not a single-line string. This allows for
     # single-line-formatted string to be printed that include intentional
@@ -60,3 +126,24 @@ def format(string, params=None, strip=True, indent=None):
         output = indent + output.replace('\n', '\n' + indent)
 
     return output
+
+
+def html_link(url):
+    """
+    Creates a link to be displayed in quick panels
+
+    Only web links are allowed, as URLs are provided by 3rd parties and ST also
+    accepts e.g. ``subl:`` links, which run arbitrary commands.
+
+    :param url:
+        The URL to link to
+
+    :return:
+        A minihtml link or an empty string, if ``url`` is not a web URL.
+    """
+
+    if not isinstance(url, str) or not re.match(r'https?://', url, re.I):
+        return ''
+
+    url = html.escape(url)
+    return '<a href="{}">{}</a>'.format(url, re.sub(r'^https?://', '', url, flags=re.I))

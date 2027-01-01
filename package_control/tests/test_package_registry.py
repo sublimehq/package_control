@@ -55,7 +55,7 @@ class PackageRegistryTests(unittesting.TestCase):
                     "author": "test-user",
                     "description": "This package is used",
                     "issues": None,
-                    "homepage": None,
+                    "homepage": TEST_FIXTURES_URI + "fixture-01/repository-00.json",
                     "readme": None,
                     "donate": None,
                     "labels": [],
@@ -78,7 +78,7 @@ class PackageRegistryTests(unittesting.TestCase):
                     "author": "test-user",
                     "description": "This package is used",
                     "issues": None,
-                    "homepage": None,
+                    "homepage": TEST_FIXTURES_URI + "fixture-01/repository-01.json",
                     "readme": None,
                     "donate": None,
                     "labels": [],
@@ -101,7 +101,7 @@ class PackageRegistryTests(unittesting.TestCase):
                     "author": "test-user",
                     "description": "This package is used",
                     "issues": None,
-                    "homepage": None,
+                    "homepage": TEST_FIXTURES_URI + "fixture-01/repository-03.json",
                     "readme": None,
                     "donate": None,
                     "labels": [],
@@ -124,7 +124,7 @@ class PackageRegistryTests(unittesting.TestCase):
                     "author": "test-user",
                     "description": "This package is used",
                     "issues": None,
-                    "homepage": None,
+                    "homepage": TEST_FIXTURES_URI + "fixture-01/repository-04.json",
                     "readme": None,
                     "donate": None,
                     "labels": [],
@@ -147,7 +147,7 @@ class PackageRegistryTests(unittesting.TestCase):
                     "author": "test-user",
                     "description": "This package is used",
                     "issues": None,
-                    "homepage": None,
+                    "homepage": TEST_FIXTURES_URI + "fixture-01/repository-05.json",
                     "readme": None,
                     "donate": None,
                     "labels": [],
@@ -170,7 +170,7 @@ class PackageRegistryTests(unittesting.TestCase):
                     "author": "test-user",
                     "description": "This package is used",
                     "issues": None,
-                    "homepage": None,
+                    "homepage": TEST_FIXTURES_URI + "fixture-01/repository-06.json",
                     "readme": None,
                     "donate": None,
                     "labels": [],
@@ -199,7 +199,7 @@ class PackageRegistryTests(unittesting.TestCase):
         self.registry.settings.update({
             "repositories": [TEST_FIXTURES_URI + "fixture-01/repository-00.json"],
         })
-        self.assertEqual({"beautifulsoup4", "enum34", "jinja2"}, self.registry.get_libray_names())
+        self.assertEqual({"beautifulsoup4", "enum34", "jinja2"}, self.registry.get_library_names())
 
     def test_get_libraries_mapped(self):
         self.registry.settings.update({
@@ -213,6 +213,7 @@ class PackageRegistryTests(unittesting.TestCase):
                     "description": "Beautiful Soup is a Python library for pulling data out of HTML and XML files - https://www.crummy.com/software/BeautifulSoup/",
                     "author": "jlegewie",
                     "issues": "https://github.com/jlegewie/sublime-beautifulsoup4/issues",
+                    "homepage": None,
                     "releases": [
                         {
                             "url": "https://codeload.github.com/jlegewie/sublime-beautifulsoup4/zip/bs4.zip",
@@ -231,6 +232,7 @@ class PackageRegistryTests(unittesting.TestCase):
                     "description": "Python enum module",
                     "author": "FichteFoll",
                     "issues": "https://github.com/packagecontrol/enum/issues",
+                    "homepage": None,
                     "releases": [
                         {
                             "url": "https://codeload.github.com/packagecontrol/enum/zip/enum.zip",
@@ -249,6 +251,7 @@ class PackageRegistryTests(unittesting.TestCase):
                     "description": "Python Jinja2 module",
                     "author": "FichteFoll",
                     "issues": "https://github.com/packagecontrol/jinja2/issues",
+                    "homepage": None,
                     "releases": [
                         {
                             "url": "https://codeload.github.com/packagecontrol/jinja2/zip/python-jinja2.zip",

@@ -1,4 +1,5 @@
 import json
+from concurrent import futures
 
 from ..download_manager import http_get, resolve_url, update_url
 from .bitbucket_provider import BitBucketProvider
@@ -7,6 +8,30 @@ from .gitlab_provider import GitLabProvider
 from .provider_exception import InvalidChannelFileException, ProviderException
 from .repository_provider import RepositoryProvider
 from .schema_version import SchemaVersion
+
+MAX_THREADS = 10
+
+
+def fetch_all(providers):
+    """
+    Fetch the data of multiple providers concurrently
+
+    Providers finish in arbitrary order, so their records are to be merged after
+    all of them are fetched.
+
+    :param providers:
+        An iterable of ``BaseProvider`` instances
+    """
+
+    providers = list(providers)
+    if len(providers) < 2:
+        for provider in providers:
+            provider.fetch()
+        return
+
+    with futures.ThreadPoolExecutor(max_workers=min(MAX_THREADS, len(providers))) as executor:
+        # consume the results to re-raise exceptions of worker threads
+        list(executor.map(lambda provider: provider.fetch(), providers))
 
 
 def channel_provider_for(url, settings):
@@ -70,6 +95,22 @@ class ChannelProvider(RepositoryProvider):
         - `proxy_password`
     """
 
+    __slots__ = ["repositories"]
+
+    def __init__(self, url, settings):
+        super().__init__(url, settings)
+        self.repositories = []
+
+    def get_repositories(self):
+        """
+        The URLs of all repositories listed by the channel
+
+        :return:
+            A list of absolute URLs
+        """
+        self.ensure_fetched()
+        return self.repositories
+
     def _fetch(self):
         """
         Retrieves and loads the JSON for other methods to use
@@ -82,19 +123,17 @@ class ChannelProvider(RepositoryProvider):
         json_string = http_get(self.url, self.settings, "Error downloading channel.")
 
         try:
-            content = json.loads(json_string.decode("utf-8"))
-        except ValueError:
-            raise InvalidChannelFileException(self, "parsing JSON failed.")
-        else:
-            self._parse(content)
+            self._parse(json.loads(json_string.decode("utf-8")))
+        except InvalidChannelFileException:
+            raise
+        except Exception as exc:
+            raise InvalidChannelFileException(self, "parsing JSON failed! {}".format(exc)) from None
 
     def _parse(self, content):
         try:
             schema_version = SchemaVersion(content["schema_version"])
         except KeyError:
-            raise InvalidChannelFileException(self, 'the "schema_version" JSON key is missing.')
-        except ValueError as e:
-            raise InvalidChannelFileException(self, e)
+            raise InvalidChannelFileException(self, 'the "schema_version" JSON key is missing.') from None
 
         if "repositories" not in content:
             raise InvalidChannelFileException(self, 'the "repositories" JSON key is missing.')
@@ -121,13 +160,44 @@ class ChannelProvider(RepositoryProvider):
 
         debug = self.settings.get("debug", False)
 
+        def absolute_url(url):
+            try:
+                return update_url(resolve_url(self.url, url.strip()), debug)
+            except Exception:
+                # invalid ones are reported below
+                return url
+
+        # Repositories and cache keys may be relative to the channel.
+        # Make them absolute to be able to compare them.
+        repo_urls = [absolute_url(url) for url in repo_urls]
+        libs = {absolute_url(url): records for url, records in libs.items()}
+        pkgs = {absolute_url(url): records for url, records in pkgs.items()}
+
+        # neither read local files nor use cached records of them for remote channels
+        for repo_url in [url for url in repo_urls if self._is_forbidden_url(url)]:
+            self.failed_sources[repo_url] = ProviderException(
+                "{} is a local file referenced by a remote channel.".format(repo_url)
+            )
+            repo_urls.remove(repo_url)
+
+        self.repositories = [url for url in repo_urls if isinstance(url, str)]
+
         # fetch uncached repositories
         repo_providers = {}
         for repo_url in repo_urls:
-            if repo_url not in libs and repo_url not in pkgs:
-                repo_provider = repo_provider_for(
-                    update_url(resolve_url(self.url, repo_url), debug), self.settings
+            if not isinstance(repo_url, str):
+                self.failed_sources[str(repo_url)] = ProviderException(
+                    "{} is not a supported repository.".format(repo_url)
                 )
+                continue
+
+            if repo_url not in libs and repo_url not in pkgs:
+                try:
+                    url = update_url(resolve_url(self.url, repo_url.strip()), debug)
+                except Exception as exc:
+                    self.failed_sources[repo_url] = exc
+                    continue
+                repo_provider = repo_provider_for(url, self.settings)
                 if repo_provider:
                     repo_providers[repo_url] = repo_provider
                 else:
@@ -135,19 +205,29 @@ class ChannelProvider(RepositoryProvider):
                         "{} is not a supported repository.".format(repo_url)
                     )
 
-        # todo: run in parallel
-        for repo_provider in repo_providers.values():
-            repo_provider.fetch()
+        fetch_all(repo_providers.values())
 
-        # merge in strict order
+        # Merge in strict order. Cached records take priority over those of
+        # repositories, which are listed by this channel, so add them last.
         for repo_url in reversed(repo_urls):
+            if not isinstance(repo_url, str):
+                continue
+
             if repo_url in repo_providers:
                 self.update(repo_providers[repo_url])
-            else:
-                updated_repo_url = update_url(repo_url, debug)
-                for lib in filter(None, map(migrate_lib, libs.get(repo_url, []))):
+
+        for repo_url in reversed(repo_urls):
+            if not isinstance(repo_url, str):
+                continue
+
+            if repo_url not in repo_providers:
+                updated_repo_url = update_url(repo_url.strip(), debug)
+                records = libs.get(repo_url, [])
+                for lib in self._migrate_records(records, migrate_lib, self.broken_libraries):
                     lib["source"] = updated_repo_url
-                    self.libraries[lib["name"]] = lib
-                for pkg in filter(None, map(migrate_pkg, pkgs.get(repo_url, []))):
+                    self.add_library(lib)
+                records = pkgs.get(repo_url, [])
+                for pkg in self._migrate_records(records, migrate_pkg, self.broken_packages):
                     pkg["source"] = updated_repo_url
-                    self.packages[pkg["name"]] = pkg
+                    pkg["homepage"] = pkg["homepage"] or pkg["details"] or updated_repo_url
+                    self.add_package(pkg)

@@ -12,7 +12,7 @@ class InvalidChannelFileException(ProviderException):
         self.url = provider.url
 
     def __str__(self):
-        return 'Channel {} does not appear to be a valid channel file because "{}".'.format(
+        return 'Channel {} does not appear to be a valid channel file because {}.'.format(
             self.url, self.reason_message
         )
 
@@ -27,6 +27,15 @@ class InvalidRepoFileException(ProviderException):
         return "Repository {} does not appear to be a valid repository file because {}".format(
             self.url, self.reason_message
         )
+
+
+class InvalidPackageNameException(ProviderException):
+
+    def __init__(self, package_name):
+        self.package_name = package_name
+
+    def __str__(self):
+        return 'Package "{}" contains invalid character!'.format(self.package_name)
 
 
 class GitProviderUserInfoException(ProviderException):

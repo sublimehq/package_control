@@ -8,11 +8,11 @@ import sublime
 
 from . import distinfo, sys_path
 from .clear_directory import delete_directory
+from .console_write import console_write
 
 BUILTIN_LIBRARIES = {
     "3.3": {},
     "3.8": {"enum34", "pathlib", "typing"},
-    "3.13": {"enum34", "pathlib", "typing"},
     "3.14": {"enum34", "pathlib", "typing"},
 }
 """3rd-party libraries, which are part of stdlib as of certain python version"""
@@ -55,6 +55,52 @@ def escape_name(name):
         PEP491 escaped distribution name
     """
     return PEP491_NAME_PATTERN.sub("_", name)
+
+
+def normalize_name(name):
+    """
+    Names only differing in case or by ".", "-" and "_" refer to the same
+    distribution according to PEP503. The "dist-info" folder of the library
+    "zope.interface" may be called "zope_interface-1.0.dist-info" for example.
+
+    :param name:
+        library name
+
+    :returns:
+        The normalized distribution name
+    """
+    return re.sub(r"[-_.]+", "_", escape_name(name)).lower()
+
+
+def dist_info_pattern(dist_name):
+    """
+    :param dist_name:
+        The distribution name of a library
+
+    :returns:
+        A regular expression matching the "dist-info" folder of any spelling of the name
+    """
+    parts = normalize_name(dist_name).split("_")
+    return r"{}-\S+\.dist-info".format("[-_.]+".join(map(re.escape, parts)))
+
+
+def difference(libraries, others):
+    """
+    :param libraries:
+        A set of ``Library`` objects
+
+    :param others:
+        A set of ``Library`` objects
+
+    :returns:
+        The set of ``libraries``, which are not part of ``others`` in any spelling
+    """
+
+    def key(lib):
+        return normalize_name(lib.dist_name), lib.python_version
+
+    known = set(map(key, others))
+    return {lib for lib in libraries if key(lib) not in known}
 
 
 def translate_name(name):
@@ -104,7 +150,7 @@ class Library:
 
         if not isinstance(python_version, str):
             raise TypeError("python_version must be a unicode string")
-        if python_version not in sys_path.lib_paths():
+        if python_version not in BUILTIN_LIBRARIES:
             raise ValueError(
                 "python_version must be one of {}, not {!r}".format(
                     sys_path.python_versions(), python_version
@@ -156,6 +202,24 @@ class InstalledLibrary(Library):
         return self.dist_info.read_installer() == self.dist_info.generate_installer().strip()
 
 
+# errors raised by ``InstalledLibrary()`` due to a missing or broken "METADATA"
+METADATA_ERRORS = (FileNotFoundError, KeyError, ValueError)
+
+
+def _add_installed(libraries, install_root, dist_info_dir, python_version):
+    """
+    Add an ``InstalledLibrary`` to a set, unless its "METADATA" can't be read
+
+    A broken one is treated like a missing one, so it is installed again, if it
+    is required.
+    """
+
+    try:
+        libraries.add(InstalledLibrary(install_root, dist_info_dir, python_version))
+    except METADATA_ERRORS as e:
+        console_write('Ignoring broken library "%s": %r', (os.path.join(install_root, dist_info_dir), e))
+
+
 def list_all():
     """
     List all dependencies installed
@@ -172,7 +236,7 @@ def list_all():
             record_path = os.path.join(install_root, fname, "RECORD")
             if not os.path.isfile(record_path):
                 continue
-            out.add(InstalledLibrary(install_root, fname, python_version))
+            _add_installed(out, install_root, fname, python_version)
 
     return out
 
@@ -195,11 +259,10 @@ def list_unmanaged():
                 continue
 
             # We ignore what we've installed since we want unmanaged libraries
-            with open(installer_path, "r", encoding="utf-8") as f:
-                if f.read().strip().startswith("Package Control"):
-                    continue
+            if distinfo.DistInfoDir(install_root, fname).read_installer().startswith("Package Control"):
+                continue
 
-            out.add(InstalledLibrary(install_root, fname, python_version))
+            _add_installed(out, install_root, fname, python_version)
 
     return out
 
@@ -217,15 +280,15 @@ def find_installed(lib):
     returns:
         An InstalledLibrary() object
     """
-    pattern = re.compile(r"{0.dist_name}-\S+\.dist-info".format(lib), re.IGNORECASE)
+    pattern = re.compile(dist_info_pattern(lib.dist_name), re.IGNORECASE)
     install_root = sys_path.lib_paths()[lib.python_version]
     for fname in os.listdir(install_root):
         if pattern.match(fname):
             try:
                 return InstalledLibrary(install_root, fname, lib.python_version)
-            except (FileNotFoundError, KeyError):
+            except METADATA_ERRORS:
                 # remove malformed dist-info dir to enforce library re-installation
-                #   METADATA missing or does not contain "name"
+                #   METADATA missing, not readable or does not contain "name"
                 delete_directory(os.path.join(install_root, fname))
                 break
 
@@ -366,7 +429,16 @@ def install(dist_info, new_install_root):
         A unicode path to the directory to move the dist_info into
     """
 
-    for rel_path in dist_info.top_level_paths():
+    # "dist-info" is moved last, so an interrupted installation is not listed as
+    # installed, but repeated.
+    for rel_path in sorted(dist_info.top_level_paths(), key=lambda path: path == dist_info.dir_name):
+        # Never replace Lib/pythonXY itself or anything outside of it.
+        # Note: ``top_level_paths()`` returns "..", "" or "C:", if RECORD contains
+        # relative paths pointing to parent directories or absolute paths.
+        rel_path = os.path.normpath(rel_path)
+        if not sys_path.is_child_name(rel_path):
+            continue
+
         src_path = os.path.join(dist_info.install_root, rel_path)
         dest_path = os.path.join(new_install_root, rel_path)
         dest_parent = os.path.dirname(dest_path)
@@ -422,10 +494,27 @@ def remove(installed_library):
             )
             os.rename(path, trash_path)
 
-    for rel_path in dist_info.top_level_paths():
+    try:
+        top_level_paths = dist_info.top_level_paths()
+    except (FileNotFoundError, ValueError) as e:
+        # the files are unknown, so only forget about the library
+        console_write(
+            '''
+            Only removing "dist-info" of the library "%s" for Python %s, as "RECORD" is broken: %s
+            ''',
+            (installed_library.name, python_version, e)
+        )
+        top_level_paths = []
+
+    for rel_path in top_level_paths:
         # Remove the .dist-info dir last so we have info for clean-up in case
         # we hit an error along the way
         if rel_path == dist_info.dir_name:
+            continue
+
+        # Prevent removal of Lib/pythonXY itself and anything outside of it.
+        rel_path = os.path.normpath(rel_path)
+        if not sys_path.is_child_name(rel_path):
             continue
 
         abs_path = os.path.join(dist_info.install_root, rel_path)

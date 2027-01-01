@@ -136,6 +136,17 @@ class SecurityConst():
     errSecNoTrustSettings = -25263
     errSecItemNotFound = -25300
     errSecInvalidTrustSettings = -25262
+    errSecCreateChainFailed = -25318
+    errSecHostNameMismatch = -67602
+    errSecCertificateExpired = -67818
+    errSecCertificateNotValidYet = -67819
+    errSecCertificateRevoked = -67820
+    errSecNotTrusted = -67843
+    errSecCertificateValidityPeriodTooLong = -67901
+
+    kSecRevocationOCSPMethod = 1 << 0
+    kSecRevocationCRLMethod = 1 << 1
+    kSecRevocationNetworkAccessDisabled = 1 << 4
 
     kSecPaddingNone = 0
     kSecPaddingPKCS1 = 1

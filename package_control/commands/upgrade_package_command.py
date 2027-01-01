@@ -4,9 +4,7 @@ import sublime
 import sublime_plugin
 
 from ..activity_indicator import ActivityIndicator
-from ..console_write import console_write
 from ..package_tasks import USE_QUICK_PANEL_ITEM, PackageTaskRunner
-from ..show_error import show_message
 
 
 class UpgradePackageCommand(sublime_plugin.ApplicationCommand):
@@ -21,29 +19,17 @@ class UpgradePackageCommand(sublime_plugin.ApplicationCommand):
             upgrader = PackageTaskRunner()
 
             with ActivityIndicator('Searching updates...') as progress:
-                tasks = upgrader.create_package_tasks(
-                    actions=(upgrader.PULL, upgrader.UPGRADE),
-                    ignore_packages=upgrader.ignored_packages()  # don't upgrade disabled packages
-                )
+                # packages are not found, while being upgraded by another operation
+                with upgrader.operation_lock.acquire(progress):
+                    tasks = upgrader.find_updates()
                 if tasks is False:
-                    message = 'There are no packages available for upgrade'
-                    console_write(message)
-                    progress.finish(message)
-                    show_message(
-                        '''
-                        %s
-
-                        Please see https://packages.sublimetext.com/docs for help
-                        ''',
-                        message
-                    )
+                    upgrader.report_unavailable('upgrade', progress)
                     return
 
                 if not tasks:
-                    message = 'All packages up-to-date!'
-                    console_write(message)
-                    progress.finish(message)
-                    show_message(message)
+                    # libraries are to be updated, even if no package is
+                    library_message = upgrader.upgrade_libraries(progress)
+                    upgrader.report_up_to_date('All packages up-to-date!', library_message, progress)
                     return
 
             def on_done(picked):

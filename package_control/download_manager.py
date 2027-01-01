@@ -10,6 +10,7 @@ from .cache import get_cache, set_cache
 from .console_write import console_write
 from .downloaders import DOWNLOADERS
 from .downloaders.binary_not_found_error import BinaryNotFoundError
+from .downloaders.download_size_limit import DownloadTooLargeError
 from .downloaders.downloader_exception import DownloaderException
 from .downloaders.rate_limit_exception import RateLimitException, RateLimitSkipException
 from .http_cache import HttpCache
@@ -83,6 +84,53 @@ def http_get(url, settings, error_message=''):
     return result
 
 
+def is_local_url(url):
+    """
+    Indicates if a URL refers to the file system
+
+    :param url:
+        The URL to check
+
+    :return:
+        ``True`` for "file:" URLs
+    """
+
+    # whitespace is stripped by urllib before opening an URL
+    return isinstance(url, str) and url.strip()[:5].lower() == 'file:'
+
+
+def is_download_allowed(url, settings):
+    """
+    Determines whether a release without checksum may be downloaded
+
+    Its content can be replaced by anyone on the way, if the connection is not
+    encrypted. Local servers and domains listed in the
+    "unverified_http_downloads" setting are trusted nevertheless.
+
+    :param url:
+        The URL of the release
+
+    :param settings:
+        A dict of the various Package Control settings
+
+    :return:
+        A boolean
+    """
+
+    # whitespace is stripped by urllib before opening an URL
+    url = url.strip()
+    if url[:5].lower() != 'http:' and url[:4].lower() != 'ftp:':
+        return True
+
+    url_info = urlparse(url)
+    hostname = url_info.hostname or ''
+    if re.match(r'(?:localhost|::1|127(?:\.\d+){3})\Z', hostname):
+        return True
+
+    domains = settings.get('unverified_http_downloads')
+    return isinstance(domains, list) and (hostname in domains or url_info.netloc in domains)
+
+
 def from_uri(uri: str) -> str:  # roughly taken from Python 3.13
     """Return a new path from the given 'file' URI."""
     if not uri.lower().startswith('file:'):
@@ -120,7 +168,7 @@ def _grab(url, settings):
 
         parsed = urlparse(url)
         if not parsed or not parsed.hostname:
-            raise DownloaderException('The URL "%s" is malformed' % url)
+            raise DownloaderException('The URL "{}" is malformed'.format(url))
         hostname = parsed.hostname.lower()
         if hostname not in _managers:
             _managers[hostname] = []
@@ -147,7 +195,7 @@ def _release(url, manager):
     with _lock:
         parsed = urlparse(url)
         if not parsed or not parsed.hostname:
-            raise DownloaderException('The URL "%s" is malformed' % url)
+            raise DownloaderException('The URL "{}" is malformed'.format(url))
         hostname = parsed.hostname.lower()
 
         # This means the package was reloaded between _grab and _release,
@@ -343,7 +391,7 @@ class DownloadManager:
             The string contents of the URL
         """
 
-        is_ssl = re.search('^https://', url) is not None
+        is_ssl = url[:8].lower() == 'https://'
 
         url = update_url(url, self.settings.get('debug'))
 
@@ -432,7 +480,7 @@ class DownloadManager:
         url = url.replace(' ', '%20')
         parsed = urlparse(url)
         if not parsed or not parsed.hostname:
-            raise DownloaderException('The URL "%s" is malformed' % url)
+            raise DownloaderException('The URL "{}" is malformed'.format(url))
         hostname = parsed.hostname.lower()
 
         timeout = self.settings.get('timeout', 3)
@@ -478,22 +526,30 @@ class DownloadManager:
         if hostname in rate_limited_domains:
             exception = RateLimitSkipException(hostname)
             if self.settings.get('debug'):
-                console_write('  %s' % exception, prefix=False)
+                console_write('  %s', exception, prefix=False)
             raise exception
 
         try:
             return self.downloader.download(url, error_message, timeout, 3)
 
+        except DownloadTooLargeError as e:
+            # unread data of a connection must not be taken as the next response
+            self.close()
+            raise DownloaderException('{} downloading {}.'.format(e, url)) from None
+
         except (RateLimitException) as e:
             # rate limits are normally reset after an hour
             # store rate limited domain for this time to avoid further requests
-            rate_limited_domains.append(hostname)
-            set_cache('rate_limited_domains', rate_limited_domains, 3610)
+            with _lock:
+                # concurrent requests to the domain may have recorded it already
+                rate_limited_domains = get_cache('rate_limited_domains', [])
+                if hostname not in rate_limited_domains:
+                    set_cache('rate_limited_domains', rate_limited_domains + [hostname], 3610)
 
-            console_write(
-                '''
-                %s Skipping all further download requests for this domain.
-                ''',
-                str(e)
-            )
+                    console_write(
+                        '''
+                        %s Skipping all further download requests for this domain.
+                        ''',
+                        str(e)
+                    )
             raise

@@ -4,8 +4,10 @@ import sublime_plugin
 
 from ..activity_indicator import ActivityIndicator
 from ..console_write import console_write
+from ..operation_lock import operation_lock
 from ..package_manager import PackageManager
-from ..show_error import show_error
+from ..show_error import report_result, show_error
+from ..update_notification import update_notification
 
 
 class SatisfyLibrariesCommand(sublime_plugin.ApplicationCommand):
@@ -20,7 +22,7 @@ class SatisfyLibrariesCommand(sublime_plugin.ApplicationCommand):
         def satisfy():
             manager = PackageManager()
 
-            with ActivityIndicator('Satisfying libraries...') as progress:
+            with ActivityIndicator('Satisfying libraries...') as progress, operation_lock.acquire(progress):
                 error = False
 
                 required_libraries = manager.find_required_libraries()
@@ -36,14 +38,15 @@ class SatisfyLibrariesCommand(sublime_plugin.ApplicationCommand):
                     error = True
 
                 if not manager.install_libraries(libraries=required_libraries, fail_early=False):
-                    show_error(
-                        '''
-                        One or more libraries could not be installed or updated.
-
-                        Please check the console for details.
-                        '''
+                    report_result(
+                        'One or more libraries could not be installed or updated. '
+                        'Please check the console for details.',
+                        manager.get_failures(),
+                        error=True
                     )
                     error = True
+
+                update_notification.refresh_libraries(manager)
 
                 if not error:
                     message = 'All libraries have been satisfied!'
