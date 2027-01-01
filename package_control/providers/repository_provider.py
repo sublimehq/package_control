@@ -503,7 +503,11 @@ class RepositoryProvider(BaseProvider):
             Normalized and verified package record.
             None, if record is invalid.
         """
-        details_url = pkg.get("details", "")
+        details_url = pkg.get("details")
+        if not isinstance(details_url, str):
+            # ignore invalid values, which would break the whole repository
+            details_url = ""
+            pkg.pop("details", None)
 
         if not pkg.get("name"):
             # resolve missing or empty name from code hoster's repository name

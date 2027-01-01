@@ -235,6 +235,29 @@ class RegistrySourcesTests(SandboxTestCase):
         for name in ('listed', 'cached'):
             self.assertEqual('https://example.org/' + name, registry.get_library(name)['homepage'])
 
+    def test_invalid_details(self):
+        self.add_repository(
+            REPOSITORY,
+            dict(package('number', release('1.0.0', OLD)), details=5),
+            dict(package('list', release('1.0.0', OLD)), details=['https://github.com/user/repo']),
+            {'details': {}, 'releases': [release('1.0.0', OLD)]},
+            package('b')
+        )
+        self.assertEqual({'number', 'list', 'b'}, self.names())
+        self.assertIsNone(self.registry(repositories=[REPOSITORY]).get_package('number')['details'])
+
+    def test_insecure_library_releases_are_reported_once(self):
+        messages = []
+        self.patch(package_registry, 'console_write', lambda message, *args: messages.append(str(message)))
+        patcher = mock.patch.dict(cache._channel_repository_cache, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        url = 'http://example.com/a.whl'
+        self.add_repository(REPOSITORY, libraries=[package('a', dict(release('1.0.0', OLD), url=url))])
+        for _ in range(2):
+            self.assertEqual(set(), self.registry(repositories=[REPOSITORY]).get_library_names())
+        self.assertEqual(1, len([message for message in messages if url in message]), messages)
+
     def test_broken_packages(self):
         self.add_repository(
             REPOSITORY,
