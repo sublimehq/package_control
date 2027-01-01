@@ -375,26 +375,6 @@ try:
     ]
     Security.SecPolicyCreateSSL.restype = SecPolicyRef
 
-    Security.SecPolicySearchCreate.argtypes = [
-        CSSM_CERT_TYPE,
-        POINTER(CSSM_OID),
-        POINTER(CSSM_DATA),
-        POINTER(SecPolicySearchRef)
-    ]
-    Security.SecPolicySearchCreate.restype = OSStatus
-
-    Security.SecPolicySearchCopyNext.argtypes = [
-        SecPolicySearchRef,
-        POINTER(SecPolicyRef)
-    ]
-    Security.SecPolicySearchCopyNext.restype = OSStatus
-
-    Security.SecPolicySetValue.argtypes = [
-        SecPolicyRef,
-        POINTER(CSSM_DATA)
-    ]
-    Security.SecPolicySetValue.restype = OSStatus
-
     Security.SSLSetConnection.argtypes = [
         SSLContextRef,
         SSLConnectionRef
@@ -491,22 +471,10 @@ try:
     ]
     Security.SSLCopyPeerTrust.restype = OSStatus
 
-    Security.SecTrustGetCssmResultCode.argtypes = [
-        SecTrustRef,
-        POINTER(OSStatus)
-    ]
-    Security.SecTrustGetCssmResultCode.restype = OSStatus
-
     Security.SecTrustGetCertificateCount.argtypes = [
         SecTrustRef
     ]
     Security.SecTrustGetCertificateCount.restype = CFIndex
-
-    Security.SecTrustGetCertificateAtIndex.argtypes = [
-        SecTrustRef,
-        CFIndex
-    ]
-    Security.SecTrustGetCertificateAtIndex.restype = SecCertificateRef
 
     Security.SecTrustSetAnchorCertificates.argtypes = [
         SecTrustRef,
@@ -520,11 +488,72 @@ try:
     ]
     Security.SecTrustSetAnchorCertificatesOnly.restype = OSStatus
 
-    Security.SecTrustEvaluate.argtypes = [
-        SecTrustRef,
-        POINTER(SecTrustResultType)
-    ]
-    Security.SecTrustEvaluate.restype = OSStatus
+    # Available since macOS 10.9
+    if hasattr(Security, 'SecPolicyCreateRevocation'):
+        Security.SecPolicyCreateRevocation.argtypes = [
+            c_ulong
+        ]
+        Security.SecPolicyCreateRevocation.restype = SecPolicyRef
+
+    # Available since macOS 10.14
+    if hasattr(Security, 'SecTrustEvaluateWithError'):
+        Security.SecTrustEvaluateWithError.argtypes = [
+            SecTrustRef,
+            POINTER(CFErrorRef)
+        ]
+        Security.SecTrustEvaluateWithError.restype = c_bool
+
+    # Available since macOS 12
+    if hasattr(Security, 'SecTrustCopyCertificateChain'):
+        Security.SecTrustCopyCertificateChain.argtypes = [
+            SecTrustRef
+        ]
+        Security.SecTrustCopyCertificateChain.restype = CFArrayRef
+
+    # Deprecated functions, which future versions of macOS may remove
+    if hasattr(Security, 'SecPolicySearchCreate'):
+        Security.SecPolicySearchCreate.argtypes = [
+            CSSM_CERT_TYPE,
+            POINTER(CSSM_OID),
+            POINTER(CSSM_DATA),
+            POINTER(SecPolicySearchRef)
+        ]
+        Security.SecPolicySearchCreate.restype = OSStatus
+
+    if hasattr(Security, 'SecPolicySearchCopyNext'):
+        Security.SecPolicySearchCopyNext.argtypes = [
+            SecPolicySearchRef,
+            POINTER(SecPolicyRef)
+        ]
+        Security.SecPolicySearchCopyNext.restype = OSStatus
+
+    if hasattr(Security, 'SecPolicySetValue'):
+        Security.SecPolicySetValue.argtypes = [
+            SecPolicyRef,
+            POINTER(CSSM_DATA)
+        ]
+        Security.SecPolicySetValue.restype = OSStatus
+
+    if hasattr(Security, 'SecTrustGetCssmResultCode'):
+        Security.SecTrustGetCssmResultCode.argtypes = [
+            SecTrustRef,
+            POINTER(OSStatus)
+        ]
+        Security.SecTrustGetCssmResultCode.restype = OSStatus
+
+    if hasattr(Security, 'SecTrustGetCertificateAtIndex'):
+        Security.SecTrustGetCertificateAtIndex.argtypes = [
+            SecTrustRef,
+            CFIndex
+        ]
+        Security.SecTrustGetCertificateAtIndex.restype = SecCertificateRef
+
+    if hasattr(Security, 'SecTrustEvaluate'):
+        Security.SecTrustEvaluate.argtypes = [
+            SecTrustRef,
+            POINTER(SecTrustResultType)
+        ]
+        Security.SecTrustEvaluate.restype = OSStatus
 
     if version_info < (10, 8):
         Security.SSLNewContext.argtypes = [

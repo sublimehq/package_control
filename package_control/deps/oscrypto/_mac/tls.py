@@ -94,6 +94,27 @@ _PROTOCOL_CONST_STRING_MAP = {
     SecurityConst.kTLSProtocol12: 'TLSv1.2',
 }
 
+# Reasons of failed trust evaluations, as reported by SecTrustEvaluateWithError()
+_TRUST_ERRORS = {
+    SecurityConst.errSecCertificateRevoked: 'revoked',
+    SecurityConst.errSecHostNameMismatch: 'hostname',
+    SecurityConst.errSecCertificateExpired: 'expired',
+    SecurityConst.errSecCertificateNotValidYet: 'not_yet_valid',
+    SecurityConst.errSecNotTrusted: 'not_trusted',
+    SecurityConst.errSecCreateChainFailed: 'not_trusted',
+    SecurityConst.errSecCertificateValidityPeriodTooLong: 'validity_too_long',
+}
+
+# The same reasons, as reported by SecTrustGetCssmResultCode()
+_CSSM_ERRORS = {
+    SecurityConst.CSSMERR_TP_CERT_REVOKED: 'revoked',
+    SecurityConst.CSSMERR_APPLETP_HOSTNAME_MISMATCH: 'hostname',
+    SecurityConst.CSSMERR_TP_CERT_EXPIRED: 'expired',
+    SecurityConst.CSSMERR_TP_CERT_NOT_VALID_YET: 'not_yet_valid',
+    SecurityConst.CSSMERR_TP_NOT_TRUSTED: 'not_trusted',
+    SecurityConst.CSSMERR_TP_CERT_SUSPENDED: 'validity_too_long',
+}
+
 _line_regex = re.compile(b'(\r\n|\r|\n)')
 _cipher_blacklist_regex = re.compile('anon|PSK|SEED|RC4|MD5|NULL|CAMELLIA|ARIA|SRP|KRB5|EXPORT|(?<!3)DES|IDEA')
 _connection_refs = weakref.WeakValueDictionary()
@@ -272,6 +293,135 @@ def _write_callback(connection_id, data_buffer, data_length_pointer):
 
 _read_callback_pointer = callback(Security, 'SSLReadFunc', _read_callback)
 _write_callback_pointer = callback(Security, 'SSLWriteFunc', _write_callback)
+
+
+def _evaluate_trust(trust_ref):
+    """
+    Evaluates, whether the server certificate chain is trusted
+
+    :param trust_ref:
+        A SecTrustRef
+
+    :return:
+        None if it is trusted, otherwise a unicode string of the reason: "revoked",
+        "hostname", "expired", "not_yet_valid", "not_trusted",
+        "validity_too_long" or "other"
+    """
+
+    if hasattr(Security, 'SecTrustEvaluateWithError'):
+        error_pointer = new(CoreFoundation, 'CFErrorRef *')
+        if Security.SecTrustEvaluateWithError(trust_ref, error_pointer):
+            return None
+        error = unwrap(error_pointer)
+        code = CoreFoundation.CFErrorGetCode(error)
+        CoreFoundation.CFRelease(error)
+        return _TRUST_ERRORS.get(code, 'other')
+
+    result_pointer = new(Security, 'SecTrustResultType *')
+    result = Security.SecTrustEvaluate(trust_ref, result_pointer)
+    handle_sec_error(result)
+    trusted_results = set([
+        SecurityConst.kSecTrustResultProceed,
+        SecurityConst.kSecTrustResultUnspecified
+    ])
+    if deref(result_pointer) in trusted_results:
+        return None
+
+    result_code_pointer = new(Security, 'OSStatus *')
+    result = Security.SecTrustGetCssmResultCode(trust_ref, result_code_pointer)
+    handle_sec_error(result)
+    return _CSSM_ERRORS.get(deref(result_code_pointer), 'other')
+
+
+def _legacy_revocation_policies():
+    """
+    Creates policies, which disable revocation checks over the network, for
+    macOS 10.13 and older
+
+    :return:
+        A list of SecPolicyRef values
+    """
+
+    # Create a new policy for OCSP checking to disable it
+    ocsp_oid_pointer = struct(Security, 'CSSM_OID')
+    ocsp_oid = unwrap(ocsp_oid_pointer)
+    ocsp_oid.Length = len(SecurityConst.APPLE_TP_REVOCATION_OCSP)
+    ocsp_oid_buffer = buffer_from_bytes(SecurityConst.APPLE_TP_REVOCATION_OCSP)
+    ocsp_oid.Data = cast(Security, 'char *', ocsp_oid_buffer)
+
+    ocsp_search_ref_pointer = new(Security, 'SecPolicySearchRef *')
+    result = Security.SecPolicySearchCreate(
+        SecurityConst.CSSM_CERT_X_509v3,
+        ocsp_oid_pointer,
+        null(),
+        ocsp_search_ref_pointer
+    )
+    handle_sec_error(result)
+    ocsp_search_ref = unwrap(ocsp_search_ref_pointer)
+
+    ocsp_policy_ref_pointer = new(Security, 'SecPolicyRef *')
+    result = Security.SecPolicySearchCopyNext(ocsp_search_ref, ocsp_policy_ref_pointer)
+    handle_sec_error(result)
+    ocsp_policy_ref = unwrap(ocsp_policy_ref_pointer)
+
+    ocsp_struct_pointer = struct(Security, 'CSSM_APPLE_TP_OCSP_OPTIONS')
+    ocsp_struct = unwrap(ocsp_struct_pointer)
+    ocsp_struct.Version = SecurityConst.CSSM_APPLE_TP_OCSP_OPTS_VERSION
+    ocsp_struct.Flags = (
+        SecurityConst.CSSM_TP_ACTION_OCSP_DISABLE_NET |
+        SecurityConst.CSSM_TP_ACTION_OCSP_CACHE_READ_DISABLE
+    )
+    ocsp_struct_bytes = struct_bytes(ocsp_struct_pointer)
+
+    cssm_data_pointer = struct(Security, 'CSSM_DATA')
+    cssm_data = unwrap(cssm_data_pointer)
+    cssm_data.Length = len(ocsp_struct_bytes)
+    ocsp_struct_buffer = buffer_from_bytes(ocsp_struct_bytes)
+    cssm_data.Data = cast(Security, 'char *', ocsp_struct_buffer)
+
+    result = Security.SecPolicySetValue(ocsp_policy_ref, cssm_data_pointer)
+    handle_sec_error(result)
+
+    # Create a new policy for CRL checking to disable it
+    crl_oid_pointer = struct(Security, 'CSSM_OID')
+    crl_oid = unwrap(crl_oid_pointer)
+    crl_oid.Length = len(SecurityConst.APPLE_TP_REVOCATION_CRL)
+    crl_oid_buffer = buffer_from_bytes(SecurityConst.APPLE_TP_REVOCATION_CRL)
+    crl_oid.Data = cast(Security, 'char *', crl_oid_buffer)
+
+    crl_search_ref_pointer = new(Security, 'SecPolicySearchRef *')
+    result = Security.SecPolicySearchCreate(
+        SecurityConst.CSSM_CERT_X_509v3,
+        crl_oid_pointer,
+        null(),
+        crl_search_ref_pointer
+    )
+    handle_sec_error(result)
+    crl_search_ref = unwrap(crl_search_ref_pointer)
+
+    crl_policy_ref_pointer = new(Security, 'SecPolicyRef *')
+    result = Security.SecPolicySearchCopyNext(crl_search_ref, crl_policy_ref_pointer)
+    handle_sec_error(result)
+    crl_policy_ref = unwrap(crl_policy_ref_pointer)
+
+    crl_struct_pointer = struct(Security, 'CSSM_APPLE_TP_CRL_OPTIONS')
+    crl_struct = unwrap(crl_struct_pointer)
+    crl_struct.Version = SecurityConst.CSSM_APPLE_TP_CRL_OPTS_VERSION
+    crl_struct.CrlFlags = 0
+    crl_struct_bytes = struct_bytes(crl_struct_pointer)
+
+    cssm_data_pointer = struct(Security, 'CSSM_DATA')
+    cssm_data = unwrap(cssm_data_pointer)
+    cssm_data.Length = len(crl_struct_bytes)
+    crl_struct_buffer = buffer_from_bytes(crl_struct_bytes)
+    cssm_data.Data = cast(Security, 'char *', crl_struct_buffer)
+
+    result = Security.SecPolicySetValue(crl_policy_ref, cssm_data_pointer)
+    handle_sec_error(result)
+
+    # Trying to release crl_search_ref or ocsp_search_ref results in a
+    # segmentation fault, so we do not do that
+    return [crl_policy_ref, ocsp_policy_ref]
 
 
 class TLSSession(object):
@@ -539,10 +689,7 @@ class TLSSocket(object):
 
         session_context = None
         ssl_policy_ref = None
-        crl_search_ref = None
-        crl_policy_ref = None
-        ocsp_search_ref = None
-        ocsp_policy_ref = None
+        revocation_policy_refs = []
         policy_array_ref = None
         trust_ref = None
 
@@ -707,88 +854,19 @@ class TLSSocket(object):
                 result = CoreFoundation.CFRelease(cf_string_hostname)
                 handle_cf_error(result)
 
-                # Create a new policy for OCSP checking to disable it
-                ocsp_oid_pointer = struct(Security, 'CSSM_OID')
-                ocsp_oid = unwrap(ocsp_oid_pointer)
-                ocsp_oid.Length = len(SecurityConst.APPLE_TP_REVOCATION_OCSP)
-                ocsp_oid_buffer = buffer_from_bytes(SecurityConst.APPLE_TP_REVOCATION_OCSP)
-                ocsp_oid.Data = cast(Security, 'char *', ocsp_oid_buffer)
-
-                ocsp_search_ref_pointer = new(Security, 'SecPolicySearchRef *')
-                result = Security.SecPolicySearchCreate(
-                    SecurityConst.CSSM_CERT_X_509v3,
-                    ocsp_oid_pointer,
-                    null(),
-                    ocsp_search_ref_pointer
-                )
-                handle_sec_error(result)
-                ocsp_search_ref = unwrap(ocsp_search_ref_pointer)
-
-                ocsp_policy_ref_pointer = new(Security, 'SecPolicyRef *')
-                result = Security.SecPolicySearchCopyNext(ocsp_search_ref, ocsp_policy_ref_pointer)
-                handle_sec_error(result)
-                ocsp_policy_ref = unwrap(ocsp_policy_ref_pointer)
-
-                ocsp_struct_pointer = struct(Security, 'CSSM_APPLE_TP_OCSP_OPTIONS')
-                ocsp_struct = unwrap(ocsp_struct_pointer)
-                ocsp_struct.Version = SecurityConst.CSSM_APPLE_TP_OCSP_OPTS_VERSION
-                ocsp_struct.Flags = (
-                    SecurityConst.CSSM_TP_ACTION_OCSP_DISABLE_NET |
-                    SecurityConst.CSSM_TP_ACTION_OCSP_CACHE_READ_DISABLE
-                )
-                ocsp_struct_bytes = struct_bytes(ocsp_struct_pointer)
-
-                cssm_data_pointer = struct(Security, 'CSSM_DATA')
-                cssm_data = unwrap(cssm_data_pointer)
-                cssm_data.Length = len(ocsp_struct_bytes)
-                ocsp_struct_buffer = buffer_from_bytes(ocsp_struct_bytes)
-                cssm_data.Data = cast(Security, 'char *', ocsp_struct_buffer)
-
-                result = Security.SecPolicySetValue(ocsp_policy_ref, cssm_data_pointer)
-                handle_sec_error(result)
-
-                # Create a new policy for CRL checking to disable it
-                crl_oid_pointer = struct(Security, 'CSSM_OID')
-                crl_oid = unwrap(crl_oid_pointer)
-                crl_oid.Length = len(SecurityConst.APPLE_TP_REVOCATION_CRL)
-                crl_oid_buffer = buffer_from_bytes(SecurityConst.APPLE_TP_REVOCATION_CRL)
-                crl_oid.Data = cast(Security, 'char *', crl_oid_buffer)
-
-                crl_search_ref_pointer = new(Security, 'SecPolicySearchRef *')
-                result = Security.SecPolicySearchCreate(
-                    SecurityConst.CSSM_CERT_X_509v3,
-                    crl_oid_pointer,
-                    null(),
-                    crl_search_ref_pointer
-                )
-                handle_sec_error(result)
-                crl_search_ref = unwrap(crl_search_ref_pointer)
-
-                crl_policy_ref_pointer = new(Security, 'SecPolicyRef *')
-                result = Security.SecPolicySearchCopyNext(crl_search_ref, crl_policy_ref_pointer)
-                handle_sec_error(result)
-                crl_policy_ref = unwrap(crl_policy_ref_pointer)
-
-                crl_struct_pointer = struct(Security, 'CSSM_APPLE_TP_CRL_OPTIONS')
-                crl_struct = unwrap(crl_struct_pointer)
-                crl_struct.Version = SecurityConst.CSSM_APPLE_TP_CRL_OPTS_VERSION
-                crl_struct.CrlFlags = 0
-                crl_struct_bytes = struct_bytes(crl_struct_pointer)
-
-                cssm_data_pointer = struct(Security, 'CSSM_DATA')
-                cssm_data = unwrap(cssm_data_pointer)
-                cssm_data.Length = len(crl_struct_bytes)
-                crl_struct_buffer = buffer_from_bytes(crl_struct_bytes)
-                cssm_data.Data = cast(Security, 'char *', crl_struct_buffer)
-
-                result = Security.SecPolicySetValue(crl_policy_ref, cssm_data_pointer)
-                handle_sec_error(result)
+                if hasattr(Security, 'SecTrustEvaluateWithError'):
+                    # Check revocation using cached information only
+                    revocation_policy_refs = [Security.SecPolicyCreateRevocation(
+                        SecurityConst.kSecRevocationOCSPMethod |
+                        SecurityConst.kSecRevocationCRLMethod |
+                        SecurityConst.kSecRevocationNetworkAccessDisabled
+                    )]
+                else:
+                    revocation_policy_refs = _legacy_revocation_policies()
 
                 policy_array_ref = CFHelpers.cf_array_from_list([
-                    ssl_policy_ref,
-                    crl_policy_ref,
-                    ocsp_policy_ref
-                ])
+                    ssl_policy_ref
+                ] + revocation_policy_refs)
 
                 result = Security.SecTrustSetPolicies(trust_ref, policy_array_ref)
                 handle_sec_error(result)
@@ -808,16 +886,7 @@ class TLSSocket(object):
                     result = Security.SecTrustSetAnchorCertificates(trust_ref, array_ref)
                     handle_sec_error(result)
 
-                result_pointer = new(Security, 'SecTrustResultType *')
-                result = Security.SecTrustEvaluate(trust_ref, result_pointer)
-                handle_sec_error(result)
-
-                trust_result_code = deref(result_pointer)
-                invalid_chain_error_codes = set([
-                    SecurityConst.kSecTrustResultProceed,
-                    SecurityConst.kSecTrustResultUnspecified
-                ])
-                if trust_result_code not in invalid_chain_error_codes:
+                if _evaluate_trust(trust_ref) is not None:
                     handshake_result = SecurityConst.errSSLXCertChainInvalid
                 else:
                     handshake_result = Security.SSLHandshake(session_context)
@@ -839,8 +908,8 @@ class TLSSocket(object):
             # In testing, only errSSLXCertChainInvalid was ever returned for
             # all of these different situations, however we include the others
             # for completeness. To get the real reason we have to use the
-            # certificate from the handshake and use the deprecated function
-            # SecTrustGetCssmResultCode().
+            # certificate from the handshake and the reason of the failed trust
+            # evaluation.
             if handshake_result in handshake_error_codes:
                 if trust_ref:
                     CoreFoundation.CFRelease(trust_ref)
@@ -854,9 +923,7 @@ class TLSSocket(object):
                 handle_sec_error(result)
                 trust_ref = unwrap(trust_ref_pointer)
 
-                result_code_pointer = new(Security, 'OSStatus *')
-                result = Security.SecTrustGetCssmResultCode(trust_ref, result_code_pointer)
-                result_code = deref(result_code_pointer)
+                reason = _evaluate_trust(trust_ref)
 
                 chain = extract_chain(self._server_hello)
 
@@ -867,17 +934,18 @@ class TLSSocket(object):
                 no_issuer = False
                 cert = None
                 bad_hostname = False
+                validity_too_long = False
 
                 if chain:
                     cert = chain[0]
                     oscrypto_cert = load_certificate(cert)
                     self_signed = oscrypto_cert.self_signed
-                    revoked = result_code == SecurityConst.CSSMERR_TP_CERT_REVOKED
-                    no_issuer = not self_signed and result_code == SecurityConst.CSSMERR_TP_NOT_TRUSTED
-                    expired = result_code == SecurityConst.CSSMERR_TP_CERT_EXPIRED
-                    not_yet_valid = result_code == SecurityConst.CSSMERR_TP_CERT_NOT_VALID_YET
-                    bad_hostname = result_code == SecurityConst.CSSMERR_APPLETP_HOSTNAME_MISMATCH
-                    validity_too_long = result_code == SecurityConst.CSSMERR_TP_CERT_SUSPENDED
+                    revoked = reason == 'revoked'
+                    no_issuer = not self_signed and reason == 'not_trusted'
+                    expired = reason == 'expired'
+                    not_yet_valid = reason == 'not_yet_valid'
+                    bad_hostname = reason == 'hostname'
+                    validity_too_long = reason == 'validity_too_long'
 
                     # On macOS 10.12, some expired certificates return errSSLInternal
                     if osx_version_info >= (10, 12):
@@ -993,23 +1061,15 @@ class TLSSocket(object):
             raise
 
         finally:
-            # Trying to release crl_search_ref or ocsp_search_ref results in
-            # a segmentation fault, so we do not do that
-
             if ssl_policy_ref:
                 result = CoreFoundation.CFRelease(ssl_policy_ref)
                 handle_cf_error(result)
                 ssl_policy_ref = None
 
-            if crl_policy_ref:
-                result = CoreFoundation.CFRelease(crl_policy_ref)
+            for revocation_policy_ref in revocation_policy_refs:
+                result = CoreFoundation.CFRelease(revocation_policy_ref)
                 handle_cf_error(result)
-                crl_policy_ref = None
-
-            if ocsp_policy_ref:
-                result = CoreFoundation.CFRelease(ocsp_policy_ref)
-                handle_cf_error(result)
-                ocsp_policy_ref = None
+            revocation_policy_refs = []
 
             if policy_array_ref:
                 result = CoreFoundation.CFRelease(policy_array_ref)
@@ -1351,6 +1411,7 @@ class TLSSocket(object):
         """
 
         trust_ref = None
+        chain_ref = None
         cf_data_ref = None
         result = None
 
@@ -1364,15 +1425,19 @@ class TLSSocket(object):
 
             trust_ref = unwrap(trust_ref_pointer)
 
-            number_certs = Security.SecTrustGetCertificateCount(trust_ref)
+            if hasattr(Security, 'SecTrustCopyCertificateChain'):
+                chain_ref = Security.SecTrustCopyCertificateChain(trust_ref)
+                number_certs = CoreFoundation.CFArrayGetCount(chain_ref)
+            else:
+                number_certs = Security.SecTrustGetCertificateCount(trust_ref)
 
             self._intermediates = []
 
             for index in range(0, number_certs):
-                sec_certificate_ref = Security.SecTrustGetCertificateAtIndex(
-                    trust_ref,
-                    index
-                )
+                if chain_ref:
+                    sec_certificate_ref = CoreFoundation.CFArrayGetValueAtIndex(chain_ref, index)
+                else:
+                    sec_certificate_ref = Security.SecTrustGetCertificateAtIndex(trust_ref, index)
                 cf_data_ref = Security.SecCertificateCopyData(sec_certificate_ref)
 
                 cert_data = CFHelpers.cf_data_to_bytes(cf_data_ref)
@@ -1389,6 +1454,9 @@ class TLSSocket(object):
                     self._intermediates.append(cert)
 
         finally:
+            if chain_ref:
+                result = CoreFoundation.CFRelease(chain_ref)
+                handle_cf_error(result)
             if trust_ref:
                 result = CoreFoundation.CFRelease(trust_ref)
                 handle_cf_error(result)

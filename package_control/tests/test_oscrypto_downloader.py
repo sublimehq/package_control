@@ -207,6 +207,36 @@ class OscryptoOpenSslTests(OscryptoTestsMixin, SandboxTestCase):
             self.connect(self.serve(context), protocol={'TLSv1.1'})
 
 
+@unittest.skipUnless(sys.platform == 'darwin', 'tests the macOS backend')
+class OscryptoMacVerificationTests(OscryptoTestsMixin, SandboxTestCase):
+
+    """
+    The reason of rejected certificates is reported
+    """
+
+    def assert_rejected(self, reason, hostname, trust_test_ca_root):
+        from ..deps.asn1crypto import pem, x509
+        from ..deps.oscrypto import errors, tls
+
+        extra_trust_roots = None
+        if trust_test_ca_root:
+            with open(os.path.join(FIXTURE, 'ca.crt'), 'rb') as f:
+                extra_trust_roots = [x509.Certificate.load(pem.unarmor(f.read())[2])]
+        session = tls.TLSSession(extra_trust_roots=extra_trust_roots)
+        connection = socket.create_connection(('127.0.0.1', self.server.server_port), 3)
+        self.addCleanup(connection.close)
+        with self.assertRaisesRegex(errors.TLSVerificationError, reason):
+            tls.TLSSocket.wrap(connection, hostname, session=session)
+
+    def test_untrusted_issuer(self):
+        # validated by SecureTransport
+        self.assert_rejected('issuer not found', 'localhost', False)
+
+    def test_wrong_hostname(self):
+        # validated by oscrypto, as there are additional trust roots
+        self.assert_rejected('does not match', 'other.invalid', True)
+
+
 class OscryptoProxyTests(OscryptoTestsMixin, SandboxTestCase):
 
     """
