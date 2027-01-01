@@ -14,6 +14,7 @@ from ..text import REDACTED, redact
 from .basic_auth_downloader import BasicAuthDownloader
 from .caching_downloader import CachingDownloader
 from .decoding_downloader import DecodingDownloader
+from .download_size_limit import check_size
 from .downloader_exception import DownloaderException
 from .http_error import HttpError
 from .limiting_downloader import LimitingDownloader
@@ -634,6 +635,7 @@ class WinINetDownloader(DecodingDownloader, LimitingDownloader, CachingDownloade
                     wininet.InternetReadFile(http_connection, output_buffer, buffer_length, ctypes.byref(bytes_read))
                     if bytes_read.value > 0:
                         result += output_buffer.raw[:bytes_read.value]
+                        check_size(len(result))
                         try_again = True
 
                 general, headers = self.parse_headers(headers)

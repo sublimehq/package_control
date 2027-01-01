@@ -23,6 +23,7 @@ from .cache import clear_cache, get_cache, set_cache
 from .clear_directory import clear_directory, delete_directory, is_symlink
 from .console_write import console_write
 from .download_manager import http_get
+from .downloaders.download_size_limit import MAX_DOWNLOAD_SIZE
 from .downloaders.downloader_exception import DownloaderException
 from .package_io import (
     create_empty_file,
@@ -100,7 +101,7 @@ class PackageManager:
     """Restricts which releases are used to update packages and libraries"""
 
     # Generous limits of archives, to not exhaust memory or disk space
-    max_download_size = 512 * 1024 * 1024
+    max_download_size = MAX_DOWNLOAD_SIZE
     max_extracted_size = 2 * 1024 * 1024 * 1024
     max_file_count = 100000
 

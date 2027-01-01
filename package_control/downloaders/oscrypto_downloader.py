@@ -17,6 +17,7 @@ from ..text import REDACTED, redact
 from .basic_auth_downloader import BasicAuthDownloader
 from .caching_downloader import CachingDownloader
 from .decoding_downloader import DecodingDownloader
+from .download_size_limit import check_size
 from .downloader_exception import DownloaderException
 from .limiting_downloader import LimitingDownloader
 from .oscrypto_downloader_exception import OscryptoDownloaderException
@@ -541,6 +542,7 @@ class OscryptoDownloader(DecodingDownloader, LimitingDownloader, CachingDownload
                     chunk_length = int(line, 16)
                     if chunk_length == 0:
                         break
+                    check_size(len(data) + chunk_length)
                     data += self.socket.read_exactly(chunk_length)
                     if self.socket.read_exactly(2) != b'\r\n':
                         raise OscryptoDownloaderException('Unable to parse chunk newline')
@@ -551,6 +553,7 @@ class OscryptoDownloader(DecodingDownloader, LimitingDownloader, CachingDownload
             content_length = self.parse_content_length(resp_headers)
             if content_length is not None:
                 if content_length > 0:
+                    check_size(content_length)
                     data = self.socket.read_exactly(content_length)
             elif code == 204 or code == 304 or (code >= 100 and code < 200):
                 # These HTTP codes are defined to not have a body
@@ -563,6 +566,7 @@ class OscryptoDownloader(DecodingDownloader, LimitingDownloader, CachingDownload
                 # This should only happen if the server is going to close the connection
                 while self.socket.select_read(timeout=timeout):
                     data += self.socket.read(8192)
+                    check_size(len(data))
                 self.close()
 
         if resp_headers.get('connection', '').lower() == 'close':

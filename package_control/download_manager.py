@@ -10,6 +10,7 @@ from .cache import get_cache, set_cache
 from .console_write import console_write
 from .downloaders import DOWNLOADERS
 from .downloaders.binary_not_found_error import BinaryNotFoundError
+from .downloaders.download_size_limit import DownloadTooLargeError
 from .downloaders.downloader_exception import DownloaderException
 from .downloaders.rate_limit_exception import RateLimitException, RateLimitSkipException
 from .http_cache import HttpCache
@@ -503,6 +504,11 @@ class DownloadManager:
 
         try:
             return self.downloader.download(url, error_message, timeout, 3)
+
+        except DownloadTooLargeError as e:
+            # unread data of a connection must not be taken as the next response
+            self.close()
+            raise DownloaderException('{} downloading {}.'.format(e, url)) from None
 
         except (RateLimitException) as e:
             # rate limits are normally reset after an hour

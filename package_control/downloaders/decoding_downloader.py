@@ -12,6 +12,8 @@ try:
 except (ImportError):
     zstd = None
 
+from . import download_size_limit
+from .download_size_limit import check_size, read_limited
 from .downloader_exception import DownloaderException
 
 
@@ -55,7 +57,7 @@ class DecodingDownloader:
         if encoding == 'zstd':
             if zstd:
                 try:
-                    return zstd.decompress(response)
+                    return read_limited(zstd.ZstdFile(BytesIO(response)).read)
                 except Exception as exc:
                     raise DownloaderException('Unable to decompress response! {}'.format(exc)) from None
             # reaching this would mean the server misbehaving
@@ -63,14 +65,14 @@ class DecodingDownloader:
         elif encoding == 'bzip2':
             if bz2:
                 try:
-                    return bz2.decompress(response)
+                    return read_limited(bz2.BZ2File(BytesIO(response)).read)
                 except Exception as exc:
                     raise DownloaderException('Unable to decompress response! {}'.format(exc)) from None
             # reaching this would mean the server misbehaving
             raise DownloaderException('Received bzip2 file contents, but was unable to import the bz2 module')
         elif encoding == 'gzip':
             try:
-                return gzip.GzipFile(fileobj=BytesIO(response)).read()
+                return read_limited(gzip.GzipFile(fileobj=BytesIO(response)).read)
             except Exception as exc:
                 raise DownloaderException('Unable to decompress response! {}'.format(exc)) from None
         elif encoding == 'deflate':
@@ -90,7 +92,10 @@ class DecodingDownloader:
     @staticmethod
     def _inflate(response, wbits):
         decompresser = zlib.decompressobj(wbits)
-        content = decompresser.decompress(response) + decompresser.flush()
+        # don't inflate more than needed to tell, that it is too much
+        content = decompresser.decompress(response, download_size_limit.MAX_DOWNLOAD_SIZE + 1)
+        check_size(len(content))
+        content += decompresser.flush()
         # `zlib` doesn't complain about missing data
         if not decompresser.eof:
             raise EOFError('Response ended before the end-of-stream marker was reached')
