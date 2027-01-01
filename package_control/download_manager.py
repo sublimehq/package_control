@@ -99,6 +99,38 @@ def is_local_url(url):
     return isinstance(url, str) and url.strip()[:5].lower() == 'file:'
 
 
+def is_download_allowed(url, settings):
+    """
+    Determines whether a release without checksum may be downloaded
+
+    Its content can be replaced by anyone on the way, if the connection is not
+    encrypted. Local servers and domains listed in the
+    "unverified_http_downloads" setting are trusted nevertheless.
+
+    :param url:
+        The URL of the release
+
+    :param settings:
+        A dict of the various Package Control settings
+
+    :return:
+        A boolean
+    """
+
+    # whitespace is stripped by urllib before opening an URL
+    url = url.strip()
+    if url[:5].lower() != 'http:' and url[:4].lower() != 'ftp:':
+        return True
+
+    url_info = urlparse(url)
+    hostname = url_info.hostname or ''
+    if re.match(r'(?:localhost|::1|127(?:\.\d+){3})\Z', hostname):
+        return True
+
+    domains = settings.get('unverified_http_downloads')
+    return isinstance(domains, list) and (hostname in domains or url_info.netloc in domains)
+
+
 def from_uri(uri: str) -> str:  # roughly taken from Python 3.13
     """Return a new path from the given 'file' URI."""
     if not uri.lower().startswith('file:'):
