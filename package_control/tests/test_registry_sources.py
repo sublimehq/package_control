@@ -295,10 +295,17 @@ class RegistrySourcesTests(SandboxTestCase):
         self.assertIn(branch, self.requests)
 
     def test_python_versions_string(self):
-        library = package('a', dict(release('1.0.0', OLD), python_versions=PYTHON))
-        self.add_repository(REPOSITORY, libraries=[library])
-        registry = self.registry(repositories=[REPOSITORY])
-        self.assertEqual([PYTHON], registry.get_library('a')['releases'][0]['python_versions'])
+        record = package('a', dict(release('1.0.0', OLD), python_versions=PYTHON))
+        self.add_repository(REPOSITORY, record, libraries=[record])
+        self.downloads[CHANNEL] = json.dumps({
+            'schema_version': '4.0.0',
+            'repositories': ['https://example.org'],
+            'packages_cache': {'https://example.org': [record]},
+            'libraries_cache': {'https://example.org': [record]},
+        }).encode('utf-8')
+        for registry in (self.registry([CHANNEL]), self.registry(repositories=[REPOSITORY])):
+            for found in (registry.get_package('a'), registry.get_library('a')):
+                self.assertEqual([PYTHON], found['releases'][0]['python_versions'])
 
     def test_invalid_names_do_not_affect_others(self):
         for name in ('../a', 'a/b', 'a\\b', 'C:', 'a?', 'a*', '<a>', 'a|b', 'a"'):
