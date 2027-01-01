@@ -161,6 +161,26 @@ class BrokenLibraryTests(LibraryTestCase):
         self.assertFalse(library.find_installed(self.foo).is_managed())
 
 
+class LibraryNameTests(LibraryTestCase):
+    def test_spellings_of_names_are_equal(self):
+        required = {Library('zope.interface', PYTHON), Library('Typing-Extensions', PYTHON)}
+        self.add_library('zope_interface', '1.0.0', {'zope.py': ''})
+        self.add_library('typing.extensions', '1.0.0', {'typing_extensions.py': ''})
+        manager = self.manager()
+        self.assertEqual(set(), manager.find_missing_libraries(required))
+        self.assertEqual(set(), manager.find_orphaned_libraries(required))
+        for lib in required:
+            self.assertIsNotNone(library.find_installed(lib), lib)
+
+    def test_install_dist_info_of_another_spelling(self):
+        self.downloads[URL.format('zope')] = archive(wheel('zope_interface', '1.0.0', {'zope.py': ''}))
+        info = dict(release('1.0.0', OLD), url=URL.format('zope'))
+        manager = self.manager(libraries=[{'name': 'zope.interface', 'releases': [info]}])
+        lib = Library('zope.interface', PYTHON)
+        self.assertTrue(manager.install_library(lib))
+        self.assertTrue(library.find_installed(lib).is_managed())
+
+
 class InstallLibraryTests(LibraryTestCase):
     def install(self, files, version='1.0.0', **release_info):
         self.downloads[URL.format(version)] = files if isinstance(files, bytes) else archive(files)

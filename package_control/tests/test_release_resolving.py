@@ -1,6 +1,8 @@
 import json
 import threading
+from unittest import mock
 
+from .. import cache, package_registry
 from ..clients import json_api_client
 from ..package_registry import PackageRegistry
 from ..providers import channel_provider, release_resolver, repository_provider
@@ -268,6 +270,23 @@ class ReleaseResolvingTests(SandboxTestCase):
         registry = self.registry()
         self.assertEqual(set(), registry.get_package_names())
         self.assertEqual(set(), registry.unavailable_packages)
+
+    def test_unresolvable_packages_are_reported(self):
+        messages = []
+        self.patch(package_registry, 'console_write', lambda message, *args: messages.append(str(message)))
+        patcher = mock.patch.dict(cache._channel_repository_cache, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        missing = template(tags=True, base='https://github.com/user/missing')
+        self.add_repository(package('one', missing), package('two', missing), package('fallback', missing))
+        fallback = 'https://example.com/fallback.json'
+        self.add_json(fallback, {'schema_version': '4.0.0', 'packages': [package('fallback', release('1.0.0', OLD))]})
+        for _ in range(2):
+            registry = self.registry(repositories=[REPOSITORY, fallback])
+            self.assertEqual({'fallback'}, registry.get_package_names())
+        reported = [message for message in messages if message.startswith('Unable to get releases')]
+        self.assertEqual(1, len(reported), messages)
+        self.assertIn('packages one, two: ', reported[0])
 
     def test_replaced_packages_are_not_resolved(self):
         fork = template(tags=True, base='https://github.com/user/fork')

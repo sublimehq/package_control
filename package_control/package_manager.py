@@ -790,7 +790,7 @@ class PackageManager:
         installed_libraries = self.list_libraries()
         if required_libraries is None:
             required_libraries = self.find_required_libraries()
-        return required_libraries - installed_libraries
+        return library.difference(required_libraries, installed_libraries)
 
     def find_orphaned_libraries(self, required_libraries=None):
         """
@@ -807,7 +807,7 @@ class PackageManager:
         if required_libraries is None:
             required_libraries = self.find_required_libraries()
 
-        return {lib for lib in installed_libraries - required_libraries if lib.is_managed()}
+        return {lib for lib in library.difference(installed_libraries, required_libraries) if lib.is_managed()}
 
     def _download_zip_file(self, name, url, sha256=None):
         try:
@@ -1206,7 +1206,7 @@ class PackageManager:
             # search '<name>-<version>.dist-info/RECORD' directory in archive
             # be permissive with version part as it may have a different format as `available_version`
             new_did_name = None
-            pattern = re.compile(r'({0.dist_name}-\S+\.dist-info)/RECORD'.format(lib), re.IGNORECASE)
+            pattern = re.compile('({})/RECORD'.format(library.dist_info_pattern(lib.dist_name)), re.IGNORECASE)
             for i in library_zip.infolist():
                 match = pattern.match(i.filename)
                 if match:

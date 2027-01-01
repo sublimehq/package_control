@@ -121,17 +121,50 @@ class PackageRegistry:
             A dict of URLs and exceptions
         """
 
-        ttl = self.settings.get("cache_length", 300)
         for url, exc in failed_sources.items():
             message = str(exc)
             # rate limits affect many URLs, one message per domain is enough
             if not isinstance(exc, (RateLimitException, RateLimitSkipException)) and str(url) not in message:
                 message = "{}: {}".format(url, message)
 
-            cache_key = "failed_source." + message
-            if not get_cache(cache_key):
-                set_cache(cache_key, True, ttl)
-                console_write(message)
+            self._report_once(message)
+
+    def _report_unresolvable(self, kind, names, broken_records):
+        """
+        Print, which packages or libraries are missing, as their releases couldn't
+        be looked up
+
+        :param kind:
+            "packages" or "libraries"
+
+        :param names:
+            The names of the missing ones
+
+        :param broken_records:
+            A dict of names and exceptions
+        """
+
+        # many may fail for the same reason, e.g. a rate limit
+        reasons = {}
+        for name in sorted(names):
+            reasons.setdefault(str(broken_records[name]), []).append(name)
+
+        for reason, affected in sorted(reasons.items()):
+            self._report_once("Unable to get releases of the {} {}: {}".format(kind, ", ".join(affected), reason))
+
+    def _report_once(self, message):
+        """
+        Print a message only once per ``cache_length`` period, as data is fetched
+        by each ``PackageManager`` again
+
+        :param message:
+            The unicode string to print
+        """
+
+        cache_key = "reported." + message
+        if not get_cache(cache_key):
+            set_cache(cache_key, True, self.settings.get("cache_length", 300))
+            console_write(message)
 
     def _fetch(self):
         providers = []
@@ -308,6 +341,9 @@ class PackageRegistry:
             console_write(msg)
         else:
             self._report_failed_sources(failed_sources)
+            # those, which no source of lower priority provides either
+            self._report_unresolvable("packages", unresolvable_packages - set(supported_packages), broken_packages)
+            self._report_unresolvable("libraries", unresolvable_libraries - set(supported_libraries), broken_libraries)
 
         # providers are in ascending order of priority
         repositories = [url for provider in reversed(providers) for url in provider.get_repositories()]
@@ -575,9 +611,10 @@ class PackageRegistry:
         for release in releases:
             url = release.get("url", "")
             if not release.get("sha256") and not is_download_allowed(url, self.settings):
-                console_write(
-                    'Ignoring a release of library "%s", as "sha256" is required for insecure URL %s',
-                    (library_name, url)
+                self._report_once(
+                    'Ignoring a release of library "{}", as "sha256" is required for insecure URL {}'.format(
+                        library_name, url
+                    )
                 )
             else:
                 secure_releases.append(release)
