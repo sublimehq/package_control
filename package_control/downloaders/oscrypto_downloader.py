@@ -1,10 +1,7 @@
-import base64
-import hashlib
 import os
 import re
 import socket
 from urllib.parse import urlparse
-from urllib.request import parse_http_list, parse_keqv_list
 
 from .. import text
 from ..ca_certs import get_user_ca_bundle_path
@@ -13,6 +10,7 @@ from ..deps.asn1crypto import pem, x509
 from ..deps.asn1crypto.util import OrderedDict
 from ..deps.oscrypto import errors as oscrypto_errors  # noqa
 from ..deps.oscrypto import tls  # noqa
+from ..http.proxy_auth import build_proxy_authorization
 from ..text import REDACTED, redact
 from .basic_auth_downloader import BasicAuthDownloader
 from .caching_downloader import CachingDownloader
@@ -32,7 +30,8 @@ class ProxyConnection:
     """
 
     def __init__(self, host, port, timeout):
-        self.socket = socket.create_connection((host, port), timeout)
+        self.address = (host, port)
+        self.socket = socket.create_connection(self.address, timeout)
 
     def close(self):
         self.socket.close()
@@ -486,7 +485,9 @@ class OscryptoDownloader(DecodingDownloader, LimitingDownloader, CachingDownload
                     name = parts[0].strip().lower()
                     value = parts[1].strip()
                     if name in headers:
-                        headers[name] += ', %s' % value
+                        # challenges contain commas themselves
+                        separator = '\n' if name == 'proxy-authenticate' else ', '
+                        headers[name] += separator + value
                     else:
                         headers[name] = value
 
@@ -632,6 +633,8 @@ class OscryptoDownloader(DecodingDownloader, LimitingDownloader, CachingDownload
         req_headers['User-Agent'] = self.user_agent
         req_headers['Accept-Encoding'] = self.supported_encodings()
         req_headers['Proxy-Connection'] = 'Keep-Alive'
+        if headers:
+            req_headers.update(headers)
 
         self.write_request('CONNECT %s:%d HTTP/1.1' % self.url_info, req_headers)
         response = self.read_headers()
@@ -639,125 +642,27 @@ class OscryptoDownloader(DecodingDownloader, LimitingDownloader, CachingDownload
             raise OscryptoDownloaderException('Unable to parse response headers')
         version, code, message, resp_headers = response
 
-        close = False
-        for header in ('connection', 'proxy-connection'):
-            value = resp_headers.get(header)
-            if isinstance(value, str) and value.lower() == 'close':
-                close = True
-
-        # a successful response turns the connection into a tunnel, which must be kept
-        if close and code != 200:
-            address = self.socket.socket.getpeername()[:2]
-            self.socket.close()
-            self.socket = ProxyConnection(address[0], address[1], self.timeout)
-
         # According to RFC 7230, there must be no content in the
-        # response to a CONNECT request, so we don't read anymore
+        # response to a successful CONNECT request, so we don't read anymore
 
         # Handle proxy auth for SSL connections since regular urllib punts on this
-        if code == 407 and self.proxy_info[1] and headers is None:
-            supported_auth_methods = {}
-            values = resp_headers.get('proxy-authenticate', tuple())
-            for value in values:
-                details = value.split(' ', 1)
-                supported_auth_methods[details[0].lower()] = details[1] if len(details) > 1 else ''
-
-            req_headers = OrderedDict()
-
-            username = self.proxy_info[1]
-            password = self.proxy_info[2]
-            if 'digest' in supported_auth_methods:
-                response_value = self.build_digest_response(
-                    supported_auth_methods['digest'], username, password)
-                if response_value:
-                    req_headers['Proxy-Authorization'] = 'Digest %s' % response_value
-
-            elif 'basic' in supported_auth_methods:
-                response_value = '%s:%s' % (username, password)
-                response_value = base64.b64encode(response_value.encode('utf-8')).decode('utf-8')
-                req_headers['Proxy-Authorization'] = 'Basic %s' % response_value.strip()
-
-            return self.do_proxy_connect(req_headers)
+        if code == 407 and headers is None:
+            authorization = build_proxy_authorization(
+                resp_headers.get('proxy-authenticate', '').split('\n'),
+                self.proxy_info[1],
+                self.proxy_info[2],
+                '%s:%s' % self.url_info
+            )
+            if authorization:
+                # the body of the response is not read, so a new connection is needed
+                address = self.socket.address
+                self.socket.close()
+                self.socket = ProxyConnection(address[0], address[1], self.timeout)
+                return self.do_proxy_connect({'Proxy-Authorization': authorization})
 
         if code != 200:
             self.close()
             raise OscryptoDownloaderException("Tunnel connection failed: %d %s" % (code, message))
-
-    def build_digest_response(self, fields, username, password):
-        """
-        Takes a Proxy-Authenticate: Digest header and creates a response
-        header
-
-        :param fields:
-            The string portion of the Proxy-Authenticate header after
-            "Digest "
-
-        :param username:
-            The username to use for the response
-
-        :param password:
-            The password to use for the response
-
-        :return:
-            None if invalid Proxy-Authenticate header, otherwise the
-            string of fields for the Proxy-Authorization: Digest header
-        """
-
-        fields = parse_keqv_list(parse_http_list(fields))
-
-        realm = fields.get('realm')
-        nonce = fields.get('nonce')
-        qop = fields.get('qop')
-        algorithm = fields.get('algorithm')
-        if algorithm:
-            algorithm = algorithm.lower()
-        opaque = fields.get('opaque')
-
-        if algorithm in ('md5', None):
-            def md5hash(string):
-                return hashlib.md5(string).hexdigest()
-            _hash = md5hash
-
-        elif algorithm == 'sha':
-            def sha1hash(string):
-                return hashlib.sha1(string).hexdigest()
-            _hash = sha1hash
-
-        else:
-            return None
-
-        host_port = '%s:%s' % self.url_info
-
-        a1 = '%s:%s:%s' % (username, realm, password)
-        a2 = 'CONNECT:%s' % host_port
-        ha1 = _hash(a1)
-        ha2 = _hash(a2)
-
-        if qop is None:
-            response = _hash('%s:%s:%s' % (ha1, nonce, ha2))
-        elif qop == 'auth':
-            nc = '00000001'
-            cnonce = _hash(os.urandom(8))[:8]
-            response = _hash('%s:%s:%s:%s:%s:%s' % (ha1, nonce, nc, cnonce, qop, ha2))
-        else:
-            return None
-
-        resp_fields = OrderedDict()
-        resp_fields['username'] = username
-        resp_fields['realm'] = realm
-        resp_fields['nonce'] = nonce
-        resp_fields['response'] = response
-        resp_fields['uri'] = host_port
-        if algorithm:
-            resp_fields['algorithm'] = algorithm
-        if qop == 'auth':
-            resp_fields['nc'] = nc
-            resp_fields['cnonce'] = cnonce
-            resp_fields['qop'] = qop
-        if opaque:
-            resp_fields['opaque'] = opaque
-
-        return ', '.join(['%s="%s"' % (field, resp_fields[field]) for field in resp_fields])
 
     def supports_ssl(self):
         """

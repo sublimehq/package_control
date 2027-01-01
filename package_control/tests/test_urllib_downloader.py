@@ -6,8 +6,9 @@ from .. import downloaders
 from ..downloaders.downloader_exception import DownloaderException
 from ..http.debuggable_http_connection import DebuggableHTTPConnection
 from ..http.debuggable_http_handler import DebuggableHTTPHandler
+from ..http.validating_https_connection import ValidatingHTTPSConnection
 from ._fakes import SandboxTestCase
-from ._servers import LoopbackServer
+from ._servers import ConnectProxy, LoopbackServer, PROXY_PASSWORD, PROXY_USERNAME
 from ._tls import server_context, trust_test_ca
 
 
@@ -39,6 +40,17 @@ class UrlLibHttpsAfterHttpTests(SandboxTestCase):
         for url in (self.plain.url + '/content', self.secure.url + '/content', self.plain.url + '/redirect'):
             self.assertEqual(b'content', self.download(url), url)
 
+    def test_certificate_of_ip_address(self):
+        trust_test_ca(self)
+        url = 'https://127.0.0.1:{}/content'.format(self.secure.server_port)
+        self.assertEqual(b'content', self.download(url))
+
+    def test_ip_addresses_are_compared_as_such(self):
+        cert = {'subjectAltName': (('DNS', 'example.com'), ('IP Address', '0:0:0:0:0:0:0:1\n'))}
+        self.assertTrue(ValidatingHTTPSConnection.matches_ip_address(cert, '::1'))
+        for host in ('::2', '127.0.0.1', 'example.com'):
+            self.assertFalse(ValidatingHTTPSConnection.matches_ip_address(cert, host), host)
+
     def test_untrusted_certificates_are_rejected(self):
         self.assertEqual(b'content', self.download(self.plain.url + '/content'))
         for url in (self.secure.url + '/content', self.plain.url + '/redirect'):
@@ -65,6 +77,42 @@ class UrlLibProxyCredentialsTests(SandboxTestCase):
         self.assertEqual(b'content', downloader.download('http://example.com/a', '', 5, 1))
         self.assertIsNotNone(proxy.requests[0][1].get('Proxy-Authorization'))
         self.assertIsNone(secure.requests[0][1].get('Proxy-Authorization'))
+
+
+class UrlLibTunnelTests(SandboxTestCase):
+
+    """
+    https URLs are downloaded through a tunnel, which a proxy sets up
+    """
+
+    def setUp(self):
+        super().setUp()
+        trust_test_ca(self)
+        self.server = LoopbackServer(lambda path, headers: (200, {}, b'content'), server_context())
+        self.addCleanup(self.server.close)
+
+    def download(self, **kwargs):
+        proxy = ConnectProxy(**kwargs)
+        self.addCleanup(proxy.close)
+        downloader = downloaders.UrlLibDownloader({
+            'https_proxy': 'http://' + proxy.netloc,
+            'proxy_username': PROXY_USERNAME,
+            'proxy_password': PROXY_PASSWORD,
+        })
+        self.addCleanup(downloader.close)
+        self.assertEqual(b'content', downloader.download(self.server.url + '/a', '', 3, 1))
+        return proxy
+
+    def test_basic_authentication(self):
+        proxy = self.download(challenges=ConnectProxy.BASIC)
+        self.assertTrue(proxy.authorizations[-1].startswith('Basic '))
+
+    def test_digest_authentication_is_preferred(self):
+        proxy = self.download(challenges=ConnectProxy.BASIC + ConnectProxy.DIGEST)
+        self.assertTrue(proxy.authorizations[-1].startswith('Digest '))
+
+    def test_header_without_space(self):
+        self.download(reply=b'HTTP/1.1 200 OK\r\nConnection:keep-alive\r\nX-Broken\r\n\r\n')
 
 
 class PersistentConnectionTests(unittest.TestCase):
