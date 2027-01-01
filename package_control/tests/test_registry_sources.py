@@ -308,7 +308,7 @@ class RegistrySourcesTests(SandboxTestCase):
                 self.assertEqual([PYTHON], found['releases'][0]['python_versions'])
 
     def test_invalid_names_do_not_affect_others(self):
-        for name in ('../a', 'a/b', 'a\\b', 'C:', 'a?', 'a*', '<a>', 'a|b', 'a"'):
+        for name in ('../a', 'a/b', 'a\\b', 'C:', 'a?', 'a*', '<a>', 'a|b', 'a"', '.', '..', 'a.', 'a '):
             packages = [package('first'), package(name), package('last')]
             self.add_repository(REPOSITORY, *packages, libraries=packages)
             self.downloads[CHANNEL] = json.dumps({

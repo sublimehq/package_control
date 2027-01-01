@@ -104,3 +104,26 @@ class CreateEmptyFileTests(SandboxTestCase):
 
     def test_reports_failure(self):
         self.assertFalse(package_io.create_empty_file(os.path.join(self.data_dir, 'missing', 'cookie')))
+
+
+class UntrustedPathTests(SandboxTestCase):
+    def test_files_outside_of_package_are_not_read(self):
+        add_files(self.data_dir, {'secret.txt': 'secret'})
+        self.add_unpacked('a', {'a.txt': ''})
+        for path in ('../../secret.txt', '..\\..\\secret.txt', os.path.join(self.data_dir, 'secret.txt')):
+            self.assertIs(False, package_io.read_package_file('a', path), path)
+            self.assertFalse(package_io.package_file_exists('a', path), path)
+        for name in ('', '.', '..', 'a/b'):
+            self.assertIs(False, package_io.read_package_file(name, 'secret.txt'), name)
+            self.assertFalse(package_io.package_file_exists(name, 'secret.txt'), name)
+
+    def test_package_names_can_not_refer_to_other_folders(self):
+        for get_path in (
+            package_io.get_package_dir,
+            package_io.get_installed_package_path,
+            package_io.get_package_cache_dir,
+            package_io.get_package_module_cache_dir,
+        ):
+            for name in ('', '.', '..', '../a', 'a/b'):
+                with self.assertRaises(ValueError, msg=name):
+                    get_path(name)

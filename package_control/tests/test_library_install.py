@@ -190,6 +190,13 @@ class InstallLibraryTests(LibraryTestCase):
             )
             self.assertIn('outside.txt', os.listdir(self.data_dir))
 
+    def test_names_leaving_the_temporary_folder_are_rejected(self):
+        for name in ('.', '..', '../foo', 'foo/..'):
+            lib = Library(name, PYTHON)
+            manager = self.manager(libraries=[{'name': lib.dist_name, 'releases': [release('1.0.0', OLD)]}])
+            self.assertIs(False, manager.install_library(lib), name)
+        self.assertEqual([], self.requests)
+
     def test_legacy_dependency(self):
         self.assertTrue(self.install({
             'repo/all/foo/__init__.py': 'code',
