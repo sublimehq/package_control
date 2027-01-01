@@ -25,6 +25,14 @@ class CreateTasksTests(SandboxTestCase):
     def tasks(self, runner, actions, **kwargs):
         return [(task.action, task.package_name) for task in runner.create_package_tasks(actions, **kwargs)]
 
+    def test_installed_version_is_invalid(self):
+        runner = self.runner()
+        self.add_packed('overwrite', {}, version='not a version')
+        self.assertEqual(
+            [(runner.OVERWRITE, 'overwrite')],
+            self.tasks(runner, [runner.OVERWRITE], include_packages=['overwrite'])
+        )
+
     def test_actions(self):
         runner = self.runner()
         actions = [runner.DOWNGRADE, runner.INSTALL, runner.OVERWRITE, runner.REINSTALL, runner.UPGRADE]
@@ -175,6 +183,25 @@ class RunTasksTests(SandboxTestCase):
             self.progress.reset_mock()
             function(progress=self.progress, packages=None)
             self.assertTrue(self.final_message().startswith('0 of 1 packages successfully'))
+
+    def test_unexpected_error_does_not_abort_other_packages(self):
+        self.add_packed('c', {}, version='1.0.0')
+        self.add_packed('d', {}, version='1.0.0')
+        runner = self.runner(*[self.available(name, {name + '.py': ''}) for name in 'abcd'])
+        extract = runner.manager._common_folder
+
+        def broken(name, *args):
+            if name in ('a', 'c'):
+                raise RuntimeError('broken')
+            return extract(name, *args)
+
+        with mock.patch.object(runner.manager, '_common_folder', broken):
+            runner.install_packages(['a', 'b'], progress=self.progress)
+            self.assertEqual({'b', 'c', 'd'}, runner.manager.list_packages())
+            runner.upgrade_packages(['c', 'd'])
+        self.assertEqual('2.0.0', str(runner.installed_version('d')))
+        self.assertEqual('1.0.0', str(runner.installed_version('c')))
+        self.assert_enabled()
 
     def test_failure_does_not_affect_other_packages(self):
         runner = self.runner(self.available('a'), self.available('b', {'b.py': ''}))

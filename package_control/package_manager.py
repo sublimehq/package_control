@@ -1,6 +1,7 @@
 import contextlib
 import datetime
 import errno
+import functools
 import hashlib
 import json
 import os
@@ -9,6 +10,7 @@ import re
 import shutil
 import tempfile
 import time
+import traceback
 import zipfile
 from functools import partial
 from io import BytesIO
@@ -41,7 +43,7 @@ from .package_io import (
     zip_file_exists,
 )
 from .package_registry import PackageRegistry
-from .package_version import PackageVersion, version_sort
+from .package_version import PackageVersion, parse_version, version_sort
 from .release_age import ReleaseAgePolicy
 from .selectors import (
     get_compatible_platform,
@@ -80,6 +82,29 @@ def _library_version(version):
         return pep440.PEP440Version(version)
     except pep440.PEP440InvalidVersionError:
         return PackageVersion(version)
+
+
+def _fail_on_error(method):
+    """
+    Let only the affected package or library fail, if installing it raises an
+    unexpected error, e.g. due to broken files, instead of the whole batch.
+    """
+
+    @functools.wraps(method)
+    def wrapper(self, item, *args, **kwargs):
+        try:
+            return method(self, item, *args, **kwargs)
+        except Exception:
+            console_write(
+                '''
+                Failed to install "%s":
+                %s
+                ''',
+                (getattr(item, 'name', item), traceback.format_exc())
+            )
+            return False
+
+    return wrapper
 
 
 class PackageManager:
@@ -1062,6 +1087,7 @@ class PackageManager:
 
         return not error
 
+    @_fail_on_error
     def install_library(self, lib):
         """
         Install a library
@@ -1084,9 +1110,9 @@ class PackageManager:
         installed_version = None
         installed_library = library.find_installed(lib)
         if installed_library:
-            installed_version = installed_library.dist_info.read_metadata().get('version')
-            if installed_version:
-                installed_version = _library_version(installed_version)
+            # ``None``, if unknown, which causes it to be re-installed
+            installed_version = parse_version(
+                installed_library.dist_info.read_metadata().get('version'), _library_version)
 
         is_upgrade = installed_library is not None
         if is_upgrade and not installed_library.is_managed():
@@ -1133,7 +1159,7 @@ class PackageManager:
             console_write(message, (lib.name, lib.python_version))
             return False
 
-        if is_upgrade and installed_version >= available_version:
+        if installed_version is not None and installed_version >= available_version:
             if debug:
                 console_write(
                     'The library "%s" for Python %s is installed and up to date',
@@ -1143,7 +1169,9 @@ class PackageManager:
 
         if is_upgrade:
             release = self.release_policy.newest_mature(candidates)
-            if release is None or installed_version >= _library_version(release['version']):
+            if release is None or (
+                installed_version is not None and installed_version >= _library_version(release['version'])
+            ):
                 console_write(
                     'Holding back update of library "%s" for Python %s, until it is old enough',
                     (lib.name, lib.python_version)
@@ -1251,7 +1279,7 @@ class PackageManager:
             if is_upgrade:
                 console_write(
                     'Upgraded library "%s" from %s to %s for Python %s',
-                    (lib.name, installed_version, available_version, lib.python_version))
+                    (lib.name, installed_version or 'unknown version', available_version, lib.python_version))
             else:
                 console_write(
                     'Installed library "%s" %s for Python %s',
@@ -1338,6 +1366,7 @@ class PackageManager:
             )
             return True
 
+    @_fail_on_error
     def install_package(self, package_name, unattended=False):
         """
         Downloads and installs (or upgrades) a package
@@ -1488,7 +1517,7 @@ class PackageManager:
 
         try:
             python_version_file = common_folder + '.python-version'
-            python_version = package_zip.read(python_version_file).decode('utf-8').strip()
+            python_version = package_zip.read(python_version_file).decode('utf-8', errors='replace').strip()
             have_python_version_file = True
         except KeyError:
             # no .python-version found in archive,
@@ -1507,10 +1536,13 @@ class PackageManager:
         # opt-in to certain plugin_host and to install correct libraries.
         try:
             python_version_file = os.path.join(get_package_dir(old_package_name), '.python-version')
-            with open(python_version_file, 'r', encoding='utf-8') as fobj:
+            with open(python_version_file, 'r', encoding='utf-8', errors='replace') as fobj:
                 python_version_raw = fobj.read().strip()
+                required_version = parse_version(python_version, pep440.PEP440Version)
                 if python_version_raw in sys_path.python_versions() and (
-                    unpack or pep440.PEP440Version(python_version_raw) > pep440.PEP440Version(python_version)
+                    unpack
+                    or required_version is None
+                    or pep440.PEP440Version(python_version_raw) > required_version
                 ):
                     python_version = python_version_raw
         except FileNotFoundError:
@@ -2283,7 +2315,7 @@ class PackageManager:
                         (package_name, install_file)
                     )
 
-        elif is_upgrade and old_version:
+        elif is_upgrade and parse_version(old_version) is not None:
             old_version_cmp = PackageVersion(old_version)
             new_version_cmp = PackageVersion(new_version)
 
