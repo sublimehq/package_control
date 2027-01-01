@@ -4,7 +4,7 @@ import threading
 from . import __version__, library
 from .cache import get_cache, set_cache
 from .console_write import console_write
-from .download_manager import update_url
+from .download_manager import is_download_allowed, update_url
 from .downloaders.rate_limit_exception import RateLimitException, RateLimitSkipException
 from .package_version import PackageVersion, version_sort
 from .providers import channel_provider_for, fetch_all, repo_provider_for
@@ -557,8 +557,9 @@ class PackageRegistry:
 
         Note: Currently, drops raw releases, which do not provide an "url".
 
-        Releases downloaded via plain HTTP are ignored, if they don't provide
-        a "sha256" hash to verify the download with.
+        Releases downloaded without encryption are ignored, if they don't provide
+        a "sha256" hash to verify the download with, unless they are trusted
+        according to ``is_download_allowed()``.
 
         :param library_name:
             The name of the library
@@ -573,7 +574,7 @@ class PackageRegistry:
         secure_releases = []
         for release in releases:
             url = release.get("url", "")
-            if url[:5].lower() == "http:" and not release.get("sha256"):
+            if not release.get("sha256") and not is_download_allowed(url, self.settings):
                 console_write(
                     'Ignoring a release of library "%s", as "sha256" is required for insecure URL %s',
                     (library_name, url)

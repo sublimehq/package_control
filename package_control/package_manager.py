@@ -14,7 +14,7 @@ from functools import partial
 from io import BytesIO
 from stat import S_IXUSR
 from threading import RLock
-from urllib.parse import urlencode, urlparse
+from urllib.parse import urlencode
 
 import sublime
 
@@ -22,7 +22,7 @@ from . import __version__, library, pep440, sys_path
 from .cache import clear_cache, get_cache, set_cache
 from .clear_directory import clear_directory, delete_directory, is_symlink
 from .console_write import console_write
-from .download_manager import http_get
+from .download_manager import http_get, is_download_allowed
 from .downloaders.download_size_limit import MAX_DOWNLOAD_SIZE
 from .downloaders.downloader_exception import DownloaderException
 from .package_io import (
@@ -784,35 +784,9 @@ class PackageManager:
 
         return {lib for lib in installed_libraries - required_libraries if lib.is_managed()}
 
-    def _is_download_allowed(self, url):
-        """
-        Determines whether a release without checksum may be downloaded
-
-        Its content can be replaced by anyone on the way, if the connection is
-        not encrypted. Local servers and domains listed in the
-        "unverified_http_downloads" setting are trusted nevertheless.
-
-        :param url:
-            The URL of the release
-
-        :return:
-            A boolean
-        """
-
-        url_info = urlparse(url)
-        if url_info.scheme not in ('http', 'ftp'):
-            return True
-
-        hostname = url_info.hostname or ''
-        if re.match(r'(?:localhost|::1|127(?:\.\d+){3})\Z', hostname):
-            return True
-
-        domains = self.settings.get('unverified_http_downloads')
-        return isinstance(domains, list) and (hostname in domains or url_info.netloc in domains)
-
     def _download_zip_file(self, name, url, sha256=None):
         try:
-            if not sha256 and not self._is_download_allowed(url):
+            if not sha256 and not is_download_allowed(url, self.settings):
                 console_write(
                     '''
                     Rejected download for "%s", because "%s" is not encrypted and

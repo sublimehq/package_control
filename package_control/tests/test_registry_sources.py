@@ -617,6 +617,24 @@ class RegistrySourcesTests(SandboxTestCase):
         self.assertEqual(['1.0.0'], [r['version'] for r in registry.get_library('mixed')['releases']])
         self.assertEqual({'plain', 'upper', 'relative', 'cached'}, registry.unavailable_libraries)
 
+    def test_trusted_insecure_library_releases_require_no_hash(self):
+        def library(name, url):
+            return package(name, dict(release('1.0.0', OLD), url=url))
+
+        libraries = [
+            library('localhost', 'http://localhost:8000/a.whl'),
+            library('loopback', 'HTTP://127.0.0.1/a.whl'),
+            library('ipv6', 'http://[::1]:8000/a.whl'),
+            library('domain', 'http://Intranet:8000/a.whl'),
+            library('netloc', 'http://packages.lan:8000/a.whl'),
+            library('untrusted', 'http://example.com/a.whl'),
+            library('other-port', 'http://packages.lan:8001/a.whl'),
+        ]
+        self.add_repository(REPOSITORY, libraries=libraries)
+        registry = self.registry(
+            repositories=[REPOSITORY], unverified_http_downloads=['intranet', 'packages.lan:8000'])
+        self.assertEqual({'localhost', 'loopback', 'ipv6', 'domain', 'netloc'}, registry.get_library_names())
+
     def test_library_prereleases_are_optional(self):
         versions = ('1.9.0', '1.11.0-foo', '2.0.0b1', '1.10.0')
         self.add_repository(REPOSITORY, libraries=[package('a', *[release(version, OLD) for version in versions])])
