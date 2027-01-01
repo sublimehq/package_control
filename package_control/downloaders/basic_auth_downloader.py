@@ -1,8 +1,28 @@
 import base64
-from urllib.parse import urljoin, urlparse
+from urllib.parse import unquote, urljoin, urlparse, urlunparse
 
 from ..console_write import console_write
 from .downloader_exception import DownloaderException
+
+
+def strip_credentials(url):
+    """
+    Removes credentials from a URL, which are sent as header instead
+
+    Otherwise other users could see them in the arguments of a process and
+    urllib would treat them as part of the host name.
+
+    :param url:
+        A unicode string of the URL
+
+    :return:
+        The URL without user name and password
+    """
+
+    url_info = urlparse(url)
+    if '@' not in url_info.netloc:
+        return url
+    return urlunparse(url_info._replace(netloc=url_info.netloc.rpartition('@')[2]))
 
 
 class BasicAuthDownloader:
@@ -42,13 +62,16 @@ class BasicAuthDownloader:
         """
 
         username, password = self.get_username_password(url)
-        if username and password:
+        if username and password is not None:
             return "%s:%s" % (username, password)
         return None
 
     def get_username_password(self, url):
         """
         Returns a tuple of (username, password) for use in HTTP basic auth
+
+        Those of the "http_basic_auth" setting take priority over the ones
+        within the URL.
 
         Credentials are only returned for unencrypted http URLs, if they are
         configured for ``http://domain`` rather than just ``domain``.
@@ -62,7 +85,8 @@ class BasicAuthDownloader:
         """
 
         url_info = urlparse(url)
-        domain_name = url_info.netloc
+        netloc = url_info.netloc.rpartition('@')[2]
+        domain_name = netloc
 
         auth_settings = self.settings.get('http_basic_auth')
         if auth_settings and isinstance(auth_settings, dict):
@@ -79,8 +103,12 @@ class BasicAuthDownloader:
                 domain_name = key
 
             params = auth_settings.get(domain_name)
-            if params and isinstance(params, (list, tuple)) and len(params) == 2:
+            if params and isinstance(params, (list, tuple)) and len(params) == 2 and all(params):
                 return (params[0], params[1])
+
+        # the password is empty, if a token is specified as user name
+        if url_info.username:
+            return (unquote(url_info.username), unquote(url_info.password or ''))
         return (None, None)
 
     def resolve_redirect(self, url, location, redirects):

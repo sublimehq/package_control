@@ -311,7 +311,10 @@ class OscryptoDownloader(DecodingDownloader, LimitingDownloader, CachingDownload
                   proxy_username: %s
                   proxy_password: %s
                 ''',
-                (redact(http_proxy), redact(https_proxy), proxy_username, proxy_password and REDACTED)
+                (
+                    redact(http_proxy, self.settings), redact(https_proxy, self.settings),
+                    proxy_username, proxy_password and REDACTED
+                )
             )
 
         self.timeout = timeout

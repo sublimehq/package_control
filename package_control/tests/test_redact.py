@@ -6,6 +6,7 @@ import unittest
 from unittest import mock
 
 from .. import downloaders
+from ..console_write import console_write
 from ..downloaders.binary_not_found_error import BinaryNotFoundError
 from ..text import redact
 from ._servers import LoopbackServer
@@ -31,6 +32,70 @@ class RedactTests(unittest.TestCase):
         settings = {'proxy_password': 'one', 'http_basic_auth': {'a': ['user', 'two'], 'b': 'invalid'}}
         self.assertEqual('[redacted] user [redacted]', redact('one user two', settings))
         self.assertIsNone(redact(None, settings))
+
+    def test_passwords_of_proxies_without_scheme(self):
+        settings = {'http_proxy': 'user:secret@proxy:80', 'https_proxy': 'http://user:other@proxy:80/'}
+        self.assertEqual('user:[redacted]@proxy:80 [redacted]', redact('user:secret@proxy:80 other', settings))
+
+    def test_console_output(self):
+        output = io.StringIO()
+        with mock.patch.object(sys, 'stdout', output):
+            console_write('Unable to download %s.', 'https://user:secret@example.com/a')
+        self.assertIn('Unable to download https://[redacted]@example.com/a.', output.getvalue())
+
+
+class UrlCredentialTestsMixin:
+
+    """
+    Credentials within URLs must neither be shown to other users nor be part of host names
+    """
+
+    def respond(self, path, headers):
+        if headers.get('Authorization'):
+            return 200, {}, b'content'
+        return 401, {'WWW-Authenticate': 'Basic realm="test"'}, b''
+
+    def test_credentials_of_urls(self):
+        server = LoopbackServer(self.respond)
+        self.addCleanup(server.close)
+        try:
+            downloader = self.downloader_class({})
+        except BinaryNotFoundError as e:
+            self.skipTest(str(e))
+        self.addCleanup(downloader.close)
+
+        arguments = []
+        execute = getattr(downloader, 'execute', None)
+        if execute:
+            def record(args, *extra, **kwargs):
+                arguments.extend(args)
+                return execute(args, *extra, **kwargs)
+
+            downloader.execute = record
+
+        for userinfo, credentials in (('user:p%40ss', b'user:p@ss'), ('AUTH-TOKEN', b'AUTH-TOKEN:')):
+            del server.requests[:]
+            url = 'http://{}@{}/a'.format(userinfo, server.netloc)
+            self.assertEqual(b'content', downloader.download(url, '', 5, 1), userinfo)
+            headers = server.requests[-1][1]
+            self.assertEqual('Basic ' + base64.b64encode(credentials).decode('ascii'), headers.get('Authorization'))
+            self.assertEqual(server.netloc, headers.get('Host'))
+
+        for argument in arguments:
+            self.assertNotIn('p%40ss', argument)
+            self.assertNotIn('AUTH-TOKEN', argument)
+
+
+class UrlLibUrlCredentialTests(UrlCredentialTestsMixin, unittest.TestCase):
+    downloader_class = downloaders.UrlLibDownloader
+
+
+class CurlUrlCredentialTests(UrlCredentialTestsMixin, unittest.TestCase):
+    downloader_class = downloaders.CurlDownloader
+
+
+class WgetUrlCredentialTests(UrlCredentialTestsMixin, unittest.TestCase):
+    downloader_class = downloaders.WgetDownloader
 
 
 class DebugOutputTestsMixin:

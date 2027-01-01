@@ -18,7 +18,7 @@ from ..http.debuggable_http_handler import DebuggableHTTPHandler
 from ..http.safe_redirect_handler import SafeRedirectHandler
 from ..http.validating_https_handler import ValidatingHTTPSHandler
 from ..text import REDACTED, redact
-from .basic_auth_downloader import BasicAuthDownloader
+from .basic_auth_downloader import BasicAuthDownloader, strip_credentials
 from .caching_downloader import CachingDownloader
 from .decoding_downloader import DecodingDownloader
 from .downloader_exception import DownloaderException
@@ -108,7 +108,7 @@ class UrlLibDownloader(DecodingDownloader, LimitingDownloader, CachingDownloader
                 request_headers.update(self.build_auth_header(url))
 
                 request_headers = self.add_conditional_headers(url, request_headers)
-                request = Request(url, headers=request_headers)
+                request = Request(strip_credentials(url), headers=request_headers)
                 http_file = self.opener.open(request, timeout=timeout)
                 self.handle_rate_limit(http_file.headers, url)
 
@@ -286,7 +286,10 @@ class UrlLibDownloader(DecodingDownloader, LimitingDownloader, CachingDownloader
                       proxy_username: %s
                       proxy_password: %s
                     ''',
-                    (redact(http_proxy), redact(https_proxy), proxy_username, proxy_password and REDACTED)
+                    (
+                        redact(http_proxy, self.settings), redact(https_proxy, self.settings),
+                        proxy_username, proxy_password and REDACTED
+                    )
                 )
 
             # The opener is re-used for all URLs of a host and follows redirects,
