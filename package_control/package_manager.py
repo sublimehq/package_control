@@ -194,7 +194,6 @@ class PackageManager:
             'remove_orphaned',
             'remove_orphaned_environments',
             'repositories',
-            'submit_url',
             'submit_usage',
             'submit_usage_url',
             'timeout',
@@ -2698,9 +2697,6 @@ class PackageManager:
         """
         Submits install, upgrade and delete actions to a usage server
 
-        The usage information is currently displayed on the Package Control
-        website at https://packagecontrol.io
-
         :param params:
             A dict of the information to submit
         """
@@ -2720,26 +2716,6 @@ class PackageManager:
         params['package_control_version'] = __version__
         params['sublime_platform'] = sublime.platform()
         params['sublime_version'] = sublime.version()
-
-        # packagecontrol.io
-        url = self.settings.get('submit_url', '')
-        if url:
-            url += '?' + urlencode(params)
-
-            try:
-                result = http_get(url, self.settings, 'Error submitting usage information.')
-                result = json.loads(result.decode('utf-8'))
-                if result['result'] != 'success':
-                    raise ValueError()
-            except (DownloaderException) as e:
-                console_write(e)
-            except (KeyError, TypeError, ValueError):
-                console_write(
-                    '''
-                    Error submitting usage information for %s
-                    ''',
-                    params['package']
-                )
 
         # stats.sublimetext.io
         url = self.settings.get('submit_usage_url', '')

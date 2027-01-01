@@ -67,12 +67,7 @@
 	// the channel for aggregated statistics
 	"submit_usage": true,
 
-	// The classic URL to post install, upgrade and removal notices to
-	// It drives install stats on packagecontrol.io.
-	// (empty value disables the target)
-	"submit_url": "https://packagecontrol.io/submit",
-
-	// The new URL to post install, upgrade and removal notices to
+	// The URL to post install, upgrade and removal notices to
 	// It drives install stats on packages.sublimetext.io.
 	// (empty value disables the target)
 	"submit_usage_url": "https://stats.sublimetext.io/event",
