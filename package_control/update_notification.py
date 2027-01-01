@@ -1,5 +1,5 @@
 """
-Informs about available package updates via status bar.
+Informs about available package and library updates via status bar.
 """
 
 import json
@@ -9,7 +9,7 @@ from threading import RLock
 import sublime
 import sublime_plugin
 
-from . import sys_path
+from . import library, sys_path
 from .console_write import console_write
 from .selectors import ST_VERSION
 
@@ -18,7 +18,7 @@ STATUS_KEY = "_package_control_updates"
 
 class PendingUpdates:
     """
-    Persists names of packages with available updates, so they can be reported
+    Persists names of packages and libraries with available updates, so they can be reported
     after restarting ST without searching for updates again.
 
     :param path:
@@ -35,12 +35,21 @@ class PendingUpdates:
     def _read(self):
         try:
             with open(self.path, "r", encoding="utf-8") as fobj:
-                names = json.load(fobj)
-            if isinstance(names, list):
-                return names
+                data = json.load(fobj)
+            # a list of package names is stored by former versions
+            if isinstance(data, list):
+                return {"packages": data}
+            if isinstance(data, dict) and isinstance(data.get("packages"), list):
+                return data
         except (OSError, ValueError):
             pass
         return None
+
+    def _load(self, key):
+        names = (self._read() or {}).get(key)
+        if not isinstance(names, list):
+            return set()
+        return {name for name in names if isinstance(name, str)}
 
     def is_known(self):
         """
@@ -52,12 +61,25 @@ class PendingUpdates:
         return self._read() is not None
 
     def load(self):
-        return {name for name in self._read() or () if isinstance(name, str)}
+        """
+        :return:
+            A set of names of packages
+        """
 
-    def save(self, names):
+        return self._load("packages")
+
+    def load_libraries(self):
+        """
+        :return:
+            A set of names of libraries
+        """
+
+        return self._load("libraries")
+
+    def save(self, names, libraries=()):
         try:
             with open(self.path, "w", encoding="utf-8") as fobj:
-                json.dump(sorted(names), fobj)
+                json.dump({"packages": sorted(names), "libraries": sorted(libraries)}, fobj)
         except OSError as e:
             console_write("Unable to save pending updates - %s", e)
 
@@ -136,9 +158,11 @@ class UpdateNotification:
         self.status_bar = status_bar or UpdateStatusBar()
         self.lock = RLock()
         """Protects pending updates, as commands and automatic upgrades run in different threads"""
-        # Displayed packages or ``None``, if nothing was published or restored, yet.
-        # The store can't be relied on, as ST's cache may be cleared at any time.
+        # Displayed packages and libraries or ``None``, if nothing was published or
+        # restored, yet. The store can't be relied on, as ST's cache may be cleared
+        # at any time.
         self._names = None
+        self._libraries = None
         self.discarded = set()
         """Names of discarded packages, which may be cleared to track an operation"""
 
@@ -151,14 +175,24 @@ class UpdateNotification:
         with self.lock:
             return self.store.load() if self._names is None else set(self._names)
 
-    def publish(self, names):
+    @property
+    def pending_libraries(self):
         """
-        Replace the list of packages with available updates
+        A set of names of libraries with available updates
+        """
+
+        with self.lock:
+            return self.store.load_libraries() if self._libraries is None else set(self._libraries)
+
+    def publish(self, names, libraries=()):
+        """
+        Replace the lists of packages and libraries with available updates
         """
 
         with self.lock:
             self._names = set(names)
-            self.store.save(self._names)
+            self._libraries = set(libraries)
+            self.store.save(self._names, self._libraries)
             self._show()
 
     def discard(self, names):
@@ -175,21 +209,51 @@ class UpdateNotification:
             pending = self.pending
             if pending & names:
                 pending -= names
-                self.store.save(pending)
+                self.store.save(pending, self.pending_libraries)
                 if self._names is not None:
                     self._names = pending
                     self._show()
 
-    def restore(self, installed):
+    def refresh_libraries(self, manager):
+        """
+        Remove libraries, which no longer have an update pending, e.g. after
+        having installed or removed some.
+
+        :param manager:
+            The ``PackageManager`` to search updates with
+        """
+
+        with self.lock:
+            pending = self.pending_libraries
+            if not pending:
+                return
+
+            remaining = pending & {lib.name for lib in manager.find_library_updates()}
+            if remaining != pending:
+                self.store.save(self.pending, remaining)
+                if self._libraries is not None:
+                    self._libraries = remaining
+                    self._show()
+
+    def restore(self, installed, installed_libraries=()):
         """
         Display updates found by a previous run
 
         :param installed:
             A set of names of installed packages
+
+        :param installed_libraries:
+            A set of names of installed libraries
         """
 
+        installed_libraries = {library.normalize_name(name) for name in installed_libraries}
         with self.lock:
             self._names = self.store.load() & set(installed)
+            self._libraries = {
+                name
+                for name in self.store.load_libraries()
+                if library.normalize_name(name) in installed_libraries
+            }
             self._show()
 
     def is_known(self):
@@ -207,15 +271,19 @@ class UpdateNotification:
         with self.lock:
             self.store.reset()
             self._names = set()
+            self._libraries = set()
             self._show()
 
     def _show(self):
-        num = len(self._names)
-        if num:
-            plural = "s" if num != 1 else ""
-            self.status_bar.show('{} package update{} available'.format(num, plural))
-        else:
-            self.status_bar.show(None)
+        updates = []
+        for kind, names in (("package", self._names), ("library", self._libraries)):
+            # libraries are unknown, if only packages have been discarded
+            num = len(names or ())
+            if num:
+                plural = "s" if num != 1 else ""
+                updates.append("{} {} update{}".format(num, kind, plural))
+
+        self.status_bar.show(", ".join(updates) + " available" if updates else None)
 
 
 update_notification = UpdateNotification()

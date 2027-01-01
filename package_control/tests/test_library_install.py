@@ -9,7 +9,19 @@ import sublime
 
 from .. import library
 from ..library import Library
-from ._fakes import OLD, PYTHON, SandboxTestCase, add_files, archive, read_files, release
+from ..release_age import ReleaseAgePolicy
+from ._fakes import (
+    FRESH,
+    OLD,
+    PYTHON,
+    SandboxTestCase,
+    add_files,
+    archive,
+    fake_runner,
+    package,
+    read_files,
+    release,
+)
 
 URL = 'https://example.com/{}.zip'
 
@@ -472,3 +484,44 @@ class RequiredLibrariesTests(LibraryTestCase):
         self.assertTrue(manager.cleanup_libraries())
         self.assertEqual({'required', 'unmanaged'}, self.names(library.list_all()))
         self.assertEqual({'unmanaged'}, self.names(library.list_unmanaged()))
+
+
+class LibraryUpdatesTests(LibraryTestCase):
+    def setUp(self):
+        super().setUp()
+        names = ['current', 'fresh', 'outdated', 'unmanaged', 'unavailable', 'missing']
+        for name in names[:-1]:
+            installer = 'pip\n' if name == 'unmanaged' else 'Package Control\n'
+            self.add_library(name, '1.0.0', {name + '.py': ''}, installer=installer)
+        self.add_packed('a', {
+            '.python-version': PYTHON,
+            'dependencies.json': '{{"*": {{"*": ["{}"]}}}}'.format('", "'.join(names)),
+        }, version='1.0.0')
+
+        self.downloads[URL.format('2.0.0')] = archive(wheel('outdated', '2.0.0', {'outdated.py': 'new'}))
+        self.libraries = [
+            {'name': name, 'releases': [release(version, date)]}
+            for name, version, date in (
+                ('current', '1.0.0', OLD),
+                ('fresh', '2.0.0', FRESH),
+                ('outdated', '2.0.0', OLD),
+                ('unmanaged', '2.0.0', OLD),
+                ('missing', '2.0.0', OLD),
+            )
+        ]
+
+    def test_find_library_updates(self):
+        manager = self.manager(libraries=self.libraries)
+        self.assertEqual({'fresh', 'outdated'}, self.names(manager.find_library_updates()))
+        with manager.restrict_releases(ReleaseAgePolicy.from_settings({'auto_upgrade_min_age': 24})):
+            self.assertEqual({'outdated'}, self.names(manager.find_library_updates()))
+        self.assertEqual([], self.requests)
+
+    def test_libraries_are_upgraded_without_package_updates(self):
+        del self.libraries[1]
+        manager = self.manager(packages=[package('a', release('1.0.0', OLD))], libraries=self.libraries)
+        notification = mock.Mock(pending=set())
+        self.assertTrue(fake_runner(manager, notification).upgrade_packages(unattended=True))
+        self.assertEqual([URL.format('2.0.0')], self.requests)
+        self.assertEqual(b'new', read_files(self.lib_dir)['outdated.py'])
+        notification.refresh_libraries.assert_called_once_with(manager)

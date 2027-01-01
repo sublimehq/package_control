@@ -367,6 +367,7 @@ class ConcurrentOperationsTests(unittest.TestCase):
             runner.return_value.operation_lock = self.lock
             find_updates = runner.return_value.find_updates
             find_updates.return_value = []
+            runner.return_value.upgrade_libraries.return_value = None
             self.assert_waits(self.run_command(module.UpgradePackageCommand()), find_updates)
         self.assertEqual(1, show_message.call_count)
 
@@ -374,6 +375,7 @@ class ConcurrentOperationsTests(unittest.TestCase):
         module = satisfy_libraries_command
         with mock.patch.object(module, 'PackageManager') as manager, \
                 mock.patch.object(module, 'operation_lock', self.lock), \
+                mock.patch.object(module, 'update_notification'), \
                 mock.patch.object(module, 'ActivityIndicator'):
             find_required_libraries = manager.return_value.find_required_libraries
             self.assert_waits(self.run_command(module.SatisfyLibrariesCommand()), find_required_libraries)

@@ -84,6 +84,22 @@ def _library_version(version):
         return PackageVersion(version)
 
 
+def _installed_library_version(installed_library):
+    """
+    :param installed_library:
+        A library.InstalledLibrary object
+
+    :return:
+        Its version or ``None``, if unknown, which causes it to be re-installed
+    """
+
+    return parse_version(installed_library.dist_info.read_metadata().get('version'), _library_version)
+
+
+def _is_newer_library_release(release, installed_version):
+    return installed_version is None or _library_version(release['version']) > installed_version
+
+
 def _fail_on_error(method):
     """
     Let only the affected package or library fail, if installing it raises an
@@ -1055,6 +1071,61 @@ class PackageManager:
 
         return True
 
+    def _library_releases(self, lib):
+        """
+        :param lib:
+            A library.Library object
+
+        :return:
+            A list of all releases of a library, which are compatible with its
+            python version, the latest one first.
+        """
+
+        available_library = self.registry.get_library(lib.dist_name)
+        if not available_library:
+            return []
+
+        return [r for r in available_library['releases'] if lib.python_version in r['python_versions']]
+
+    def find_library_updates(self, required_libraries=None):
+        """
+        Find installed libraries, ``install_library()`` would upgrade.
+
+        Nothing is modified.
+
+        :param required_libraries:
+            All required libraries, for speed-up purposes.
+
+        :return:
+            A set of library.Library() objects for outdated libraries
+        """
+
+        if required_libraries is None:
+            required_libraries = self.find_required_libraries()
+        missing_libraries = self.find_missing_libraries(required_libraries=required_libraries)
+
+        updates = set()
+        for lib in required_libraries - missing_libraries:
+            try:
+                installed_library = library.find_installed(lib)
+                if not installed_library or not installed_library.is_managed():
+                    continue
+
+                release = self.release_policy.newest_mature(self._library_releases(lib))
+                if release and _is_newer_library_release(release, _installed_library_version(installed_library)):
+                    updates.add(lib)
+
+            except Exception:
+                console_write(
+                    '''
+                    Failed to search updates for library "%s":
+                    %s
+                    ''',
+                    (lib.name, traceback.format_exc())
+                )
+
+        return updates
+
     def install_libraries(self, libraries, fail_early=True):
         """
         Ensures a list of libraries are installed and up-to-date
@@ -1101,9 +1172,7 @@ class PackageManager:
         installed_version = None
         installed_library = library.find_installed(lib)
         if installed_library:
-            # ``None``, if unknown, which causes it to be re-installed
-            installed_version = parse_version(
-                installed_library.dist_info.read_metadata().get('version'), _library_version)
+            installed_version = _installed_library_version(installed_library)
 
         is_upgrade = installed_library is not None
         if is_upgrade and not installed_library.is_managed():
@@ -1116,17 +1185,12 @@ class PackageManager:
 
         release = None
         available_version = None
-        candidates = []
 
-        available_library = self.registry.get_library(lib.dist_name)
-        if available_library:
-            candidates = [
-                r for r in available_library['releases'] if lib.python_version in r['python_versions']
-            ]
-            if candidates:
-                # first found one is latest available
-                release = candidates[0]
-                available_version = _library_version(release['version'])
+        candidates = self._library_releases(lib)
+        if candidates:
+            # first found one is latest available
+            release = candidates[0]
+            available_version = _library_version(release['version'])
 
         if available_version is None:
             is_unavailable = lib.name in self.registry.unavailable_libraries
@@ -1150,7 +1214,7 @@ class PackageManager:
             console_write(message, (lib.name, lib.python_version))
             return False
 
-        if installed_version is not None and installed_version >= available_version:
+        if not _is_newer_library_release(release, installed_version):
             if debug:
                 console_write(
                     'The library "%s" for Python %s is installed and up to date',
@@ -1160,9 +1224,7 @@ class PackageManager:
 
         if is_upgrade:
             release = self.release_policy.newest_mature(candidates)
-            if release is None or (
-                installed_version is not None and installed_version >= _library_version(release['version'])
-            ):
+            if release is None or not _is_newer_library_release(release, installed_version):
                 console_write(
                     'Holding back update of library "%s" for Python %s, until it is old enough',
                     (lib.name, lib.python_version)
@@ -1234,6 +1296,7 @@ class PackageManager:
                     return False
 
             else:
+                available_library = self.registry.get_library(lib.dist_name)
                 try:
                     temp_did = library.convert_dependency(
                         tmp_library_dir,

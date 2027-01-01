@@ -7,6 +7,7 @@ from ..console_write import console_write
 from ..operation_lock import operation_lock
 from ..package_manager import PackageManager
 from ..show_error import show_error
+from ..update_notification import update_notification
 
 
 class SatisfyLibrariesCommand(sublime_plugin.ApplicationCommand):
@@ -45,6 +46,8 @@ class SatisfyLibrariesCommand(sublime_plugin.ApplicationCommand):
                         '''
                     )
                     error = True
+
+                update_notification.refresh_libraries(manager)
 
                 if not error:
                     message = 'All libraries have been satisfied!'
