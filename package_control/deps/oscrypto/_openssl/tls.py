@@ -252,12 +252,16 @@ class TLSSession(object):
             disabled_protocols = set(['SSLv2'])
             disabled_protocols |= (valid_protocols - self._protocols)
             for disabled_protocol in disabled_protocols:
-                libssl.SSL_CTX_ctrl(
-                    ssl_ctx,
-                    LibsslConst.SSL_CTRL_OPTIONS,
-                    _PROTOCOL_MAP[disabled_protocol],
-                    null()
-                )
+                if libcrypto_version_info < (1, 1):
+                    libssl.SSL_CTX_ctrl(
+                        ssl_ctx,
+                        LibsslConst.SSL_CTRL_OPTIONS,
+                        _PROTOCOL_MAP[disabled_protocol],
+                        null()
+                    )
+                else:
+                    # OpenSSL 1.1.0 removed the SSL_CTRL_OPTIONS command
+                    libssl.SSL_CTX_set_options(ssl_ctx, _PROTOCOL_MAP[disabled_protocol])
 
             if self._extra_trust_roots:
                 x509_store = libssl.SSL_CTX_get_cert_store(ssl_ctx)
@@ -627,7 +631,7 @@ class TLSSocket(object):
                     unknown_hash_algo_info = _homogenize_openssl3_error(unknown_hash_algo_info)
 
                     if info == unknown_hash_algo_info:
-                        chain = extract_chain(handshake_server_bytes)
+                        chain = extract_chain(handshake_server_bytes) or self._peer_chain()
                         if chain:
                             cert = chain[0]
                             oscrypto_cert = load_certificate(cert)
@@ -636,7 +640,8 @@ class TLSSocket(object):
 
                     if info == cert_verify_failed_info:
                         verify_result = libssl.SSL_get_verify_result(self._ssl)
-                        chain = extract_chain(handshake_server_bytes)
+                        # TLS 1.3 encrypts certificates, so ask OpenSSL for them
+                        chain = extract_chain(handshake_server_bytes) or self._peer_chain()
 
                         self_signed = False
                         time_invalid = False
@@ -711,6 +716,8 @@ class TLSSocket(object):
                     raise_hostname(self.certificate, self._hostname)
 
         except (OSError, socket_.error):
+            # Don't leave errors behind for other users of OpenSSL
+            libcrypto.ERR_clear_error()
             if self._ssl:
                 libssl.SSL_free(self._ssl)
                 self._ssl = None
@@ -844,6 +851,8 @@ class TLSSocket(object):
         again = True
         while again:
             again = False
+            # SSL_get_error() requires an empty error queue
+            libcrypto.ERR_clear_error()
             result = libssl.SSL_read(self._ssl, self._read_buffer, to_read)
             self._raw_write()
             if result <= 0:
@@ -866,7 +875,7 @@ class TLSSocket(object):
                     break
 
                 else:
-                    handle_openssl_error(0, TLSError)
+                    self._raise_failure()
 
             output += bytes_from_buffer(self._read_buffer, result)
 
@@ -1003,6 +1012,7 @@ class TLSSocket(object):
         while data_len:
             if self._ssl is None:
                 self._raise_closed()
+            libcrypto.ERR_clear_error()
             result = libssl.SSL_write(self._ssl, data, data_len)
             self._raw_write()
             if result <= 0:
@@ -1023,7 +1033,7 @@ class TLSSocket(object):
                     self._raise_closed()
 
                 else:
-                    handle_openssl_error(0, TLSError)
+                    self._raise_failure()
 
             data = data[result:]
             data_len = len(data)
@@ -1056,6 +1066,7 @@ class TLSSocket(object):
             return
 
         while True:
+            libcrypto.ERR_clear_error()
             result = libssl.SSL_shutdown(self._ssl)
 
             # Don't be noisy if the socket is already closed
@@ -1079,7 +1090,10 @@ class TLSSocket(object):
                     continue
 
                 else:
-                    handle_openssl_error(0, TLSError)
+                    # OpenSSL refuses to shut down after fatal errors or during
+                    # the handshake, which leaves nothing to do but to free it
+                    libcrypto.ERR_clear_error()
+                    break
 
         if manual:
             self._local_closed = True
@@ -1118,22 +1132,23 @@ class TLSSocket(object):
                     pass
                 self._socket = None
 
-    def _read_certificates(self):
+    def _peer_chain(self):
         """
-        Reads end-entity and intermediate certificate information from the
-        TLS session
+        :return:
+            A list of asn1crypto.x509.Certificate objects presented by the
+            server, which is empty, if OpenSSL doesn't provide them
         """
 
         stack_pointer = libssl.SSL_get_peer_cert_chain(self._ssl)
         if is_null(stack_pointer):
-            handle_openssl_error(0, TLSError)
+            return []
 
         if libcrypto_version_info < (1, 1):
             number_certs = libssl.sk_num(stack_pointer)
         else:
             number_certs = libssl.OPENSSL_sk_num(stack_pointer)
 
-        self._intermediates = []
+        chain = []
 
         for index in range(0, number_certs):
             if libcrypto_version_info < (1, 1):
@@ -1147,12 +1162,34 @@ class TLSSocket(object):
             handle_openssl_error(cert_length)
             cert_data = bytes_from_buffer(cert_buffer, cert_length)
 
-            cert = Asn1Certificate.load(cert_data)
+            chain.append(Asn1Certificate.load(cert_data))
 
-            if index == 0:
-                self._certificate = cert
-            else:
-                self._intermediates.append(cert)
+        return chain
+
+    def _read_certificates(self):
+        """
+        Reads end-entity and intermediate certificate information from the
+        TLS session
+        """
+
+        chain = self._peer_chain()
+        if not chain:
+            handle_openssl_error(0, TLSError)
+
+        self._certificate = chain[0]
+        self._intermediates = chain[1:]
+
+    def _raise_failure(self):
+        """
+        Raises an exception describing why reading or writing failed
+        """
+
+        info = peek_openssl_error()
+        # TLS 1.3 servers request client certificates after the handshake
+        if (info[0], info[2]) == (LibsslConst.ERR_LIB_SSL, LibsslConst.SSL_R_TLSV13_ALERT_CERTIFICATE_REQUIRED):
+            libcrypto.ERR_clear_error()
+            raise_client_auth()
+        handle_openssl_error(0, TLSError)
 
     def _raise_closed(self):
         """

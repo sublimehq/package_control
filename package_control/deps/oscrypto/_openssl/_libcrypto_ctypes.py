@@ -112,6 +112,9 @@ try:
     libcrypto.ERR_peek_error.argtypes = []
     libcrypto.ERR_peek_error.restype = c_ulong
 
+    libcrypto.ERR_clear_error.argtypes = []
+    libcrypto.ERR_clear_error.restype = None
+
     libcrypto.ERR_error_string.argtypes = [
         c_ulong,
         c_char_p

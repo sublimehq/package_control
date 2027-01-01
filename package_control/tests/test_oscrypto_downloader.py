@@ -1,13 +1,16 @@
+import os
 import socket
+import ssl
 import sys
 import threading
 import time
+import unittest
 
 from ..downloaders import DOWNLOADERS
 from ..downloaders.downloader_exception import DownloaderException
 from ._fakes import SandboxTestCase
 from ._servers import LoopbackServer
-from ._tls import server_context, trust_test_ca
+from ._tls import FIXTURE, server_context, trust_test_ca
 
 
 class ConnectProxy:
@@ -117,6 +120,91 @@ class OscryptoClosedConnectionTests(OscryptoTestsMixin, SandboxTestCase):
 
         downloader.write_request = write_and_wait
         self.assertEqual(b'content', downloader.download(self.server.url + '/a', '', 3, 1))
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'requires the OpenSSL backend')
+class OscryptoOpenSslTests(OscryptoTestsMixin, SandboxTestCase):
+
+    """
+    The OpenSSL backend supports OpenSSL 3 and TLS 1.3
+    """
+
+    def setUp(self):
+        super().setUp()
+        from ..deps.asn1crypto import pem, x509
+        from ..deps.oscrypto import errors, tls
+
+        self.errors = errors
+        self.tls = tls
+        with open(os.path.join(FIXTURE, 'ca.crt'), 'rb') as f:
+            self.ca = x509.Certificate.load(pem.unarmor(f.read())[2])
+
+    def serve(self, context=None, delay=0):
+        def respond(path, headers):
+            time.sleep(delay)
+            return 200, {}, b'content'
+
+        server = LoopbackServer(respond, context or server_context())
+        self.addCleanup(server.close)
+        return server
+
+    def connect(self, server, **kwargs):
+        kwargs.setdefault('extra_trust_roots', [self.ca])
+        connection = self.tls.TLSSocket(
+            'localhost', server.server_port, timeout=3, session=self.tls.TLSSession(**kwargs))
+        self.addCleanup(connection.close)
+        return connection
+
+    def request(self, connection):
+        connection.write(b'GET /a HTTP/1.1\r\nHost: localhost\r\n\r\n')
+        return connection.read_until(b'content')
+
+    @unittest.skipUnless(getattr(ssl, 'HAS_TLSv1_3', False), 'requires TLS 1.3')
+    def test_tls_1_3_session_info(self):
+        connection = self.connect(self.serve())
+        self.assertEqual('TLSv1.3', connection.protocol)
+        self.assertIsNone(connection.session_id)
+        self.assertIsNone(connection.session_ticket)
+
+    def test_reason_of_failed_verification(self):
+        from ..deps.oscrypto._openssl._libcrypto import libcrypto_version_info
+
+        if libcrypto_version_info < (3, ):
+            self.skipTest('OpenSSL 1.1.1 does not provide rejected TLS 1.3 certificates')
+        # the test CA isn't trusted
+        with self.assertRaises(self.errors.TLSVerificationError) as context:
+            self.connect(self.serve(), extra_trust_roots=None)
+        self.assertIn('issuer not found', str(context.exception))
+        self.assertIn('localhost', context.exception.certificate.valid_domains)
+
+    def test_failed_verification_does_not_break_other_connections(self):
+        # the response must not be available immediately
+        connection = self.connect(self.serve(delay=0.3))
+        with self.assertRaises(self.errors.TLSVerificationError):
+            self.connect(self.serve(), extra_trust_roots=None)
+        self.assertTrue(self.request(connection).endswith(b'content'))
+
+    def test_required_client_certificate(self):
+        context = server_context()
+        context.verify_mode = ssl.CERT_REQUIRED
+        context.load_verify_locations(os.path.join(FIXTURE, 'ca.crt'))
+        server = self.serve(context)
+        connection = None
+        with self.assertRaisesRegex(self.errors.TLSError, 'client authentication required'):
+            connection = self.connect(server)
+            # TLS 1.3 reports the error after the handshake. Nothing is sent before
+            # reading it, as the server would reset the connection.
+            connection.read(1)
+        # closing a failed connection doesn't raise
+        if connection:
+            connection.close()
+
+    @unittest.skipUnless(hasattr(ssl.SSLContext, 'maximum_version'), 'requires python 3.7')
+    def test_disabled_protocols(self):
+        context = server_context()
+        context.minimum_version = context.maximum_version = ssl.TLSVersion.TLSv1_2
+        with self.assertRaises(self.errors.TLSError):
+            self.connect(self.serve(context), protocol={'TLSv1.1'})
 
 
 class OscryptoProxyTests(OscryptoTestsMixin, SandboxTestCase):

@@ -97,3 +97,13 @@ else:
 
         SSL_METHOD *TLS_method(void);
     """)
+
+# A macro calling SSL_CTX_ctrl() before OpenSSL 1.1.0
+if libcrypto_version_info >= (3, ):
+    ffi.cdef("""
+        uint64_t SSL_CTX_set_options(SSL_CTX *ctx, uint64_t options);
+    """)
+elif libcrypto_version_info >= (1, 1):
+    ffi.cdef("""
+        unsigned long SSL_CTX_set_options(SSL_CTX *ctx, unsigned long options);
+    """)

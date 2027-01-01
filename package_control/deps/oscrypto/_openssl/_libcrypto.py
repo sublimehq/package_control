@@ -91,6 +91,8 @@ def handle_openssl_error(result, exception_class=None):
         exception_class = OSError
 
     error_num = libcrypto.ERR_get_error()
+    # Errors, which are left in the queue, break later calls to libssl
+    libcrypto.ERR_clear_error()
     buffer = buffer_from_bytes(120)
     libcrypto.ERR_error_string(error_num, buffer)
 
