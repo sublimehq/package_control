@@ -4,7 +4,7 @@ from __future__ import unicode_literals, division, absolute_import, print_functi
 import sys
 
 import ctypes
-from ctypes import windll, wintypes, POINTER, Structure, c_void_p, c_char_p
+from ctypes import windll, wintypes, POINTER, Structure, c_void_p, c_char_p, c_byte
 from ctypes.wintypes import DWORD
 
 from .._ffi import FFIEngineError
@@ -98,7 +98,7 @@ try:
     class CERT_ENHKEY_USAGE(Structure):  # noqa
         _fields_ = [
             ('cUsageIdentifier', DWORD),
-            ('rgpszUsageIdentifier', POINTER(POINTER(wintypes.BYTE))),
+            ('rgpszUsageIdentifier', POINTER(POINTER(c_byte))),
         ]
 
     PCERT_ENHKEY_USAGE = POINTER(CERT_ENHKEY_USAGE)

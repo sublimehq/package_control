@@ -61,8 +61,11 @@ class Server:
                 connection = self.context.wrap_socket(connection, server_side=True)
             try:
                 self.handler(connection)
-                # wait for the client to close the connection
-                connection.recv(1)
+                # Wait for the client to close the connection. Closing it with
+                # unread data resets it, which makes Windows discard data the
+                # client has not read yet.
+                while connection.recv(65536):
+                    pass
             finally:
                 connection.close()
         except OSError:
@@ -108,6 +111,8 @@ class OscryptoWindowsTlsTests(unittest.TestCase):
         if ciphers:
             context.set_ciphers(ciphers)
         connection = self.connect(self.serve(handler, context))
+        if ciphers:
+            self.assertIn('_CBC_', connection.cipher_suite)
         for chunk in chunks:
             connection.write(chunk)
         self.assertEqual(hashlib.sha256(data).hexdigest().encode('ascii') + b'\n', connection.read_line())
@@ -116,7 +121,9 @@ class OscryptoWindowsTlsTests(unittest.TestCase):
         self.check_writes([bytes(bytearray(range(256))) * 400])
 
     def test_writes_of_changing_size_with_cbc_cipher(self):
-        self.check_writes([b'a' * 15, b'b' * 16, b'c', b'd' * 31], 'ECDHE-RSA-AES128-SHA')
+        # offer several suites, as not every Windows supports all of them
+        ciphers = 'ECDHE-RSA-AES128-SHA256:ECDHE-RSA-AES256-SHA384:ECDHE-RSA-AES128-SHA:ECDHE-RSA-AES256-SHA'
+        self.check_writes([b'a' * 15, b'b' * 16, b'c', b'd' * 31], ciphers)
 
     def test_certificate(self):
         server = self.serve(lambda connection: None, server_context())
