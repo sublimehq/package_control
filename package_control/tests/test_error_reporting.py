@@ -4,6 +4,7 @@ Failures to download information or files are to be stated in the final dialogs
 
 import json
 import socket
+import threading
 import time
 import unittest
 from unittest import mock
@@ -98,7 +99,15 @@ class DownloaderFailureTestsMixin:
         self.assertIsInstance(self.failure('http://host.invalid/a'), NetworkException)
 
     def test_no_response(self):
-        server = self.server(lambda path, headers: time.sleep(2) or (200, {}, b''))
+        release = threading.Event()
+
+        def respond(path, headers):
+            # stay silent, until the downloader has given up; curl takes at least 2s
+            release.wait(10)
+            return 200, {}, b''
+
+        server = self.server(respond)
+        self.addCleanup(release.set)
         self.assertIsInstance(self.failure(server.url + '/a', 1), NetworkException)
 
     def test_error_status(self):
