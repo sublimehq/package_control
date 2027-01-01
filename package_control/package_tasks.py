@@ -649,8 +649,8 @@ class PackageTaskRunner(PackageDisabler):
         )
         if tasks is not False:
             up_to_date = self.notification.pending - ignore_packages
-            if packages:
-                up_to_date &= packages
+            if packages is not None:
+                up_to_date.intersection_update(packages)
             self.notification.discard(up_to_date - {task.package_name for task in tasks})
 
         return tasks
@@ -669,7 +669,7 @@ class PackageTaskRunner(PackageDisabler):
             `package-metadata.json` file.
 
         :param include_packages:
-            A list/set of package names to return tasks for.
+            A list/set of package names to return tasks for or ``None`` for all.
 
         :param ignore_packages:
             A list/set of package names that should not be returned in the list
@@ -708,7 +708,7 @@ class PackageTaskRunner(PackageDisabler):
 
         # packages to upgrade
         for package_name in found_packages:
-            if include_packages and package_name not in include_packages:
+            if include_packages is not None and package_name not in include_packages:
                 continue
             if ignore_packages and package_name in ignore_packages:
                 continue
@@ -759,7 +759,7 @@ class PackageTaskRunner(PackageDisabler):
                 package_name = update_info["name"]
                 if package_name in found_packages:
                     continue
-                if include_packages and package_name not in include_packages:
+                if include_packages is not None and package_name not in include_packages:
                     continue
                 if ignore_packages and package_name in ignore_packages:
                     continue
