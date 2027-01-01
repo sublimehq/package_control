@@ -260,7 +260,7 @@ class RegistrySourcesTests(SandboxTestCase):
             includes=[5, 'https://[bad']
         )
         registry = self.registry(repositories=[REPOSITORY])
-        self.assertEqual('a', registry.get_package('y')['name'])
+        self.assertEqual(['y'], registry.get_package('a')['previous_names'])
         self.assertEqual('1970-01-01 00:00:00', registry.get_package('a')['releases'][0]['date'])
 
     def test_library_without_releases(self):
@@ -429,6 +429,48 @@ class RegistrySourcesTests(SandboxTestCase):
         self.assertIsNone(registry.get_package('incompatible'))
         self.assertIsNone(registry.get_package('broken'))
         self.assertEqual({'gone': 'a'}, registry.renamed_packages)
+
+    def test_package_control_is_never_renamed(self):
+        self.add_repository(REPOSITORY, package('a', previous_names=['Package Control', 'package control', 'old']))
+        registry = self.registry(repositories=[REPOSITORY])
+        registry.ensure_fetched()
+        self.assertEqual({'old': 'a'}, registry.renamed_packages)
+
+    def test_nothing_is_renamed_while_sources_fail(self):
+        # the failed source may be the one publishing the package of that name
+        self.add_repository(REPOSITORY, package('a', previous_names=['old']))
+        missing = 'https://example.com/missing.json'
+        for settings in (
+            {'repositories': [REPOSITORY, missing]},
+            {'channels': [missing], 'repositories': [REPOSITORY]},
+        ):
+            registry = self.registry(**settings)
+            self.assertEqual({'a'}, registry.get_package_names())
+            self.assertEqual({}, registry.renamed_packages)
+
+        self.add_repository(REPOSITORY, package('a', previous_names=['old']), includes=[missing])
+        registry = self.registry(repositories=[REPOSITORY])
+        registry.ensure_fetched()
+        self.assertEqual({}, registry.renamed_packages)
+
+    def test_source_with_highest_priority_renames_packages(self):
+        other = 'https://example.com/other.json'
+        self.add_repository(REPOSITORY, package('a', previous_names=['old']))
+        self.add_repository(other, package('z', previous_names=['old']))
+        for repositories, name in (([REPOSITORY, other], 'a'), ([other, REPOSITORY], 'z')):
+            registry = self.registry(repositories=repositories)
+            registry.ensure_fetched()
+            self.assertEqual({'old': name}, registry.renamed_packages)
+
+        # repositories take priority over channels
+        self.downloads[CHANNEL] = json.dumps({
+            'schema_version': '4.0.0',
+            'repositories': ['https://example.org'],
+            'packages_cache': {'https://example.org': [package('z', previous_names=['old'])]},
+        }).encode('utf-8')
+        registry = self.registry([CHANNEL], [REPOSITORY])
+        registry.ensure_fetched()
+        self.assertEqual({'old': 'a'}, registry.renamed_packages)
 
     def test_upgrade_renamed_package(self):
         self.patch(time, 'sleep', lambda seconds: None)
