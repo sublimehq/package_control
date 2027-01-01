@@ -9,6 +9,7 @@ from .activity_indicator import ActivityIndicator
 from .automatic_upgrader import upgrade_scheduler
 from .clear_directory import clear_directory, delete_directory
 from .console_write import console_write
+from .failures import Failures
 from .operation_lock import exclusive
 from .package_io import (
     create_empty_file,
@@ -17,7 +18,7 @@ from .package_io import (
 from .package_tasks import PackageTaskRunner
 from .package_version import PackageVersion
 from .release_age import ReleaseAgePolicy
-from .show_error import show_error, show_message
+from .show_error import report_result, show_error, show_message
 
 
 class PackageCleanup(threading.Thread, PackageTaskRunner):
@@ -376,6 +377,8 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
         if self.manager.settings.get('auto_migrate', True):
             available_packages = self.manager.registry.get_package_names()
             migrate_packages = incompatible_packages & available_packages
+            postponed_packages = set()
+            download_failures = Failures()
             if migrate_packages:
                 num_packages = len(migrate_packages)
                 if num_packages == 1:
@@ -393,6 +396,7 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
                     for package_name in sorted(migrate_packages, key=lambda s: s.lower()):
                         try:
                             progress.set_label('Migrating package {}...'.format(package_name))
+                            self.manager.download_failures.clear()
                             result = self.install_package(package_name, unattended=True)
                             if result is True:
                                 num_success += 1
@@ -405,17 +409,20 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
                             # Note: Never remove working copies, just because of e.g. being offline.
                             if result is not False or self.manager.is_vcs_package(package_name):
                                 incompatible_packages.remove(package_name)
+                            elif self.manager.download_failures:
+                                download_failures.update(self.manager.download_failures)
+                                postponed_packages.add(package_name)
 
                         except Exception as e:
                             traceback.print_tb(e.__traceback__)
 
-                    if num_packages == 1:
-                        message = 'Package {} successfully migrated'.format(list(migrate_packages)[0])
-                    elif num_packages == num_success:
-                        message = 'All packages successfully migrated'
-                        console_write(message)
-                    else:
+                    if num_success < num_packages:
                         message = '{} of {} packages successfully migrated'.format(num_success, num_packages)
+                        console_write(message)
+                    elif num_packages == 1:
+                        message = 'Package {} successfully migrated'.format(list(migrate_packages)[0])
+                    else:
+                        message = 'All packages successfully migrated'
                         console_write(message)
 
                     if reenable_packages:
@@ -423,6 +430,18 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
                         self.reenable_packages({self.UPGRADE: reenable_packages})
 
                     progress.finish(message)
+
+            # a source, which couldn't be fetched, may provide a compatible release
+            if self.manager.registry.failures:
+                postponed_packages |= incompatible_packages
+
+            if postponed_packages:
+                incompatible_packages -= postponed_packages
+                report_result(
+                    'Unable to migrate incompatible packages, which are kept to try again at next start: {}'
+                    .format(', '.join(sorted(postponed_packages, key=lambda s: s.lower()))),
+                    self.manager.registry.failures.merged(download_failures)
+                )
 
         if incompatible_packages:
             self.remove_packages(incompatible_packages, package_kind='incompatible')
@@ -462,10 +481,6 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
                 packages across machines.
                 '''
             )
-
-            # migration may have been impossible, as sources couldn't be fetched
-            if self.manager.registry.failures:
-                message += '\n\n' + self.manager.registry.failures.describe()
 
             show_message(message)
 

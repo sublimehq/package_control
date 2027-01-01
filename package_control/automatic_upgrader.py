@@ -81,7 +81,8 @@ class UpdateStrategy:
 
         :return:
             ``True``, if the run was completed.
-            ``False``, if it needs to be repeated with next start.
+            ``False``, if it needs to be repeated, e.g. with next start, as
+            servers couldn't be reached.
         """
 
         raise NotImplementedError
@@ -109,6 +110,8 @@ class InstallUpdates(UpdateStrategy):
             required_libraries = manager.find_required_libraries()
             missing_libraries = manager.find_missing_libraries(required_libraries=required_libraries)
             manager.install_libraries(libraries=required_libraries - missing_libraries, fail_early=False)
+            # following operations forget about failed downloads
+            network_failed = manager.get_failures().is_network_failure
 
             # run updater synchronously to delay any "You must restart ST" dialogues
             completed = runner.upgrade_packages(
@@ -116,6 +119,7 @@ class InstallUpdates(UpdateStrategy):
                 unattended=True,
                 progress=progress
             )
+            network_failed = network_failed or manager.get_failures().is_network_failure
 
         # deferred packages stay disabled until restart, so the user needs to know
         if runner.deferred_packages:
@@ -124,7 +128,7 @@ class InstallUpdates(UpdateStrategy):
                 '", "'.join(sorted(runner.deferred_packages, key=lambda s: s.lower()))
             )
 
-        return completed
+        return completed and not network_failed
 
 
 class NotifyUpdates(UpdateStrategy):
@@ -144,7 +148,7 @@ class NotifyUpdates(UpdateStrategy):
         # no packages available, most likely a connection error
         if tasks is False:
             runner.report_unavailable('upgrade', progress, unattended=True)
-            return True
+            return not runner.manager.registry.failures.is_network_failure
 
         # libraries are not reliably found, while being modified by another operation
         with runner.operation_lock.acquire(progress):
@@ -161,7 +165,7 @@ class NotifyUpdates(UpdateStrategy):
         if libraries:
             console_write('Library updates available for: %s', ', '.join(libraries))
 
-        return True
+        return not runner.manager.registry.failures.is_network_failure
 
 
 STRATEGIES = {
@@ -323,6 +327,17 @@ class AutomaticUpgrader:
 
         if completed:
             self.save_last_run()
+        elif self.is_offline():
+            # try again with next check, rather than after a whole interval
+            self.attempted = None
+
+    def is_offline(self):
+        """
+        Whether no source of packages could be reached
+        """
+
+        registry = self.manager.registry
+        return registry.failures.is_network_failure and not registry.get_package_names()
 
 
 class AutomaticUpgradeScheduler:
