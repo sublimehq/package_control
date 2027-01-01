@@ -193,6 +193,7 @@ setattr(secur32, 'SecPkgContext_ConnectionInfo', SecPkgContext_ConnectionInfo)
 setattr(secur32, 'SCHANNEL_CRED', SCHANNEL_CRED)
 
 
-def get_error():
-    error = ctypes.GetLastError()
+def get_error(error=None):
+    if error is None:
+        error = ctypes.GetLastError()
     return (error, ctypes.FormatError(error))

@@ -1,9 +1,9 @@
 # coding: utf-8
 from __future__ import unicode_literals, division, absolute_import, print_function
 
-import datetime
 import hashlib
 import struct
+import time
 
 from .._asn1 import Certificate
 from .._ffi import (
@@ -19,7 +19,6 @@ from .._ffi import (
     unwrap,
 )
 from ._crypt32 import crypt32, Crypt32Const, get_error, handle_error
-from .._types import str_cls
 
 
 __all__ = [
@@ -61,27 +60,18 @@ def extract_from_system(cert_callback=None, callback_only_on_failure=False):
     certificates = {}
     processed = {}
 
-    now = datetime.datetime.utcnow()
+    now = time.time()
+
+    # Certificates, which Windows explicitly distrusts, even if they are part of
+    # one of the other stores
+    for _, _, data in _enumerate_store('Disallowed'):
+        processed[hashlib.sha1(data).digest()] = True
+        if cert_callback:
+            cert_callback(Certificate.load(data), 'explicitly distrusted')
 
     for store in ["ROOT", "CA"]:
-        store_handle = crypt32.CertOpenSystemStoreW(null(), store)
-        handle_error(store_handle)
-
-        context_pointer = null()
-        while True:
-            context_pointer = crypt32.CertEnumCertificatesInStore(store_handle, context_pointer)
-            if is_null(context_pointer):
-                break
-            context = unwrap(context_pointer)
-
+        for context_pointer, context, data in _enumerate_store(store):
             trust_all = False
-            data = None
-            digest = None
-
-            if context.dwCertEncodingType != Crypt32Const.X509_ASN_ENCODING:
-                continue
-
-            data = bytes_from_buffer(context.pbCertEncoded, int(context.cbCertEncoded))
             digest = hashlib.sha1(data).digest()
             if digest in processed:
                 continue
@@ -89,36 +79,22 @@ def extract_from_system(cert_callback=None, callback_only_on_failure=False):
             processed[digest] = True
             cert_info = unwrap(context.pCertInfo)
 
-            not_before_seconds = _convert_filetime_to_timestamp(cert_info.NotBefore)
-            try:
-                not_before = datetime.datetime.fromtimestamp(not_before_seconds)
-                if not_before > now:
-                    if cert_callback:
-                        cert_callback(Certificate.load(data), 'not yet valid')
-                    continue
-            except (ValueError, OSError):
-                # If there is an error converting the not before timestamp,
-                # it is almost certainly because it is from too long ago,
-                # which means the cert is definitely valid by now.
-                pass
+            # The "CA" store holds intermediate certificates. A self-issued one
+            # is not trusted by Windows, unless it is part of the "ROOT" store.
+            if store == 'CA' and _blob_bytes(cert_info.Issuer) == _blob_bytes(cert_info.Subject):
+                if cert_callback:
+                    cert_callback(Certificate.load(data), 'not a trusted root')
+                continue
 
-            not_after_seconds = _convert_filetime_to_timestamp(cert_info.NotAfter)
-            try:
-                not_after = datetime.datetime.fromtimestamp(not_after_seconds)
-                if not_after < now:
-                    if cert_callback:
-                        cert_callback(Certificate.load(data), 'no longer valid')
-                    continue
-            except (ValueError, OSError) as e:
-                # The only reason we would get an exception here is if the
-                # expiration time is so far in the future that it can't be
-                # used as a timestamp, or it is before 0. If it is very far
-                # in the future, the cert is still valid, so we only raise
-                # an exception if the timestamp is less than zero.
-                if not_after_seconds < 0:
-                    message = e.args[0] + ' - ' + str_cls(not_after_seconds)
-                    e.args = (message,) + e.args[1:]
-                    raise e
+            if _convert_filetime_to_timestamp(cert_info.NotBefore) > now:
+                if cert_callback:
+                    cert_callback(Certificate.load(data), 'not yet valid')
+                continue
+
+            if _convert_filetime_to_timestamp(cert_info.NotAfter) < now:
+                if cert_callback:
+                    cert_callback(Certificate.load(data), 'no longer valid')
+                continue
 
             trust_oids = set()
             reject_oids = set()
@@ -140,10 +116,9 @@ def extract_from_system(cert_callback=None, callback_only_on_failure=False):
             # Per the Microsoft documentation, if CRYPT_E_NOT_FOUND is returned
             # from get_error(), it means the certificate is valid for all purposes
             error_code, _ = get_error()
-            if not res and error_code != Crypt32Const.CRYPT_E_NOT_FOUND:
-                handle_error(res)
-
-            if error_code == Crypt32Const.CRYPT_E_NOT_FOUND:
+            if not res:
+                if error_code != Crypt32Const.CRYPT_E_NOT_FOUND:
+                    handle_error(res)
                 trust_all = True
             else:
                 usage_buffer = buffer_from_bytes(deref(to_read))
@@ -158,20 +133,25 @@ def extract_from_system(cert_callback=None, callback_only_on_failure=False):
                 key_usage_pointer = struct_from_buffer(crypt32, 'CERT_ENHKEY_USAGE', usage_buffer)
                 key_usage = unwrap(key_usage_pointer)
 
-                # Having no enhanced usage properties means a cert is distrusted
                 if key_usage.cUsageIdentifier == 0:
-                    if cert_callback:
-                        cert_callback(Certificate.load(data), 'explicitly distrusted')
-                    continue
+                    # The error code is only meaningful without any usage, as it
+                    # may be a left over of a previous call otherwise
+                    if error_code != Crypt32Const.CRYPT_E_NOT_FOUND:
+                        # Having no enhanced usage properties means a cert is distrusted
+                        if cert_callback:
+                            cert_callback(Certificate.load(data), 'explicitly distrusted')
+                        continue
+                    trust_all = True
 
-                oids = array_from_pointer(
-                    crypt32,
-                    'LPCSTR',
-                    key_usage.rgpszUsageIdentifier,
-                    key_usage.cUsageIdentifier
-                )
-                for oid in oids:
-                    trust_oids.add(oid.decode('ascii'))
+                else:
+                    oids = array_from_pointer(
+                        crypt32,
+                        'LPCSTR',
+                        key_usage.rgpszUsageIdentifier,
+                        key_usage.cUsageIdentifier
+                    )
+                    for oid in oids:
+                        trust_oids.add(oid.decode('ascii'))
 
             cert = None
 
@@ -194,11 +174,58 @@ def extract_from_system(cert_callback=None, callback_only_on_failure=False):
 
             certificates[digest] = (data, trust_oids, reject_oids)
 
+    return certificates.values()
+
+
+def _enumerate_store(name):
+    """
+    Enumerates the X.509 certificates of a system certificate store
+
+    :param name:
+        A unicode string of the store name
+
+    :raises:
+        OSError - when an error is returned by the OS crypto library
+
+    :return:
+        A generator of 3-element tuples:
+         - 0: a pointer to the CERT_CONTEXT
+         - 1: the CERT_CONTEXT
+         - 2: a byte string of the DER-encoded certificate
+    """
+
+    store_handle = crypt32.CertOpenSystemStoreW(null(), name)
+    handle_error(store_handle)
+
+    try:
+        context_pointer = null()
+        while True:
+            context_pointer = crypt32.CertEnumCertificatesInStore(store_handle, context_pointer)
+            if is_null(context_pointer):
+                break
+            context = unwrap(context_pointer)
+
+            if context.dwCertEncodingType != Crypt32Const.X509_ASN_ENCODING:
+                continue
+
+            data = bytes_from_buffer(context.pbCertEncoded, int(context.cbCertEncoded))
+            yield (context_pointer, context, data)
+
+    finally:
         result = crypt32.CertCloseStore(store_handle, 0)
         handle_error(result)
-        store_handle = None
 
-    return certificates.values()
+
+def _blob_bytes(blob):
+    """
+    :param blob:
+        A CRYPTOAPI_BLOB struct object
+
+    :return:
+        A byte string of the data of the blob
+    """
+
+    return bytes_from_buffer(blob.pbData, int(blob.cbData))
 
 
 def _convert_filetime_to_timestamp(filetime):

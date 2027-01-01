@@ -507,6 +507,9 @@ def raise_expired_not_yet_valid(certificate):
 
     now = datetime.now(timezone.utc)
 
+    # Another certificate of the chain may be the reason for the failure
+    message = 'Server certificate verification failed - certificate chain expired or not yet valid'
+
     if not_before > now:
         formatted_before = not_before.strftime('%Y-%m-%d %H:%M:%SZ')
         message = 'Server certificate verification failed - certificate not valid until %s' % formatted_before
