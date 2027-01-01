@@ -429,7 +429,9 @@ def install(dist_info, new_install_root):
         A unicode path to the directory to move the dist_info into
     """
 
-    for rel_path in dist_info.top_level_paths():
+    # "dist-info" is moved last, so an interrupted installation is not listed as
+    # installed, but repeated.
+    for rel_path in sorted(dist_info.top_level_paths(), key=lambda path: path == dist_info.dir_name):
         # Never replace Lib/pythonXY itself or anything outside of it.
         # Note: ``top_level_paths()`` returns "..", "" or "C:", if RECORD contains
         # relative paths pointing to parent directories or absolute paths.
@@ -492,7 +494,19 @@ def remove(installed_library):
             )
             os.rename(path, trash_path)
 
-    for rel_path in dist_info.top_level_paths():
+    try:
+        top_level_paths = dist_info.top_level_paths()
+    except (FileNotFoundError, ValueError) as e:
+        # the files are unknown, so only forget about the library
+        console_write(
+            '''
+            Only removing "dist-info" of the library "%s" for Python %s, as "RECORD" is broken: %s
+            ''',
+            (installed_library.name, python_version, e)
+        )
+        top_level_paths = []
+
+    for rel_path in top_level_paths:
         # Remove the .dist-info dir last so we have info for clean-up in case
         # we hit an error along the way
         if rel_path == dist_info.dir_name:

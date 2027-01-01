@@ -240,7 +240,11 @@ class DistInfoDir:
 
         # make sure not to add duplicate entries
         with open(record, "r", encoding="utf-8") as fobj:
-            items = [item for item in fobj if not item.startswith(installer)]
+            # the last line may lack a newline
+            items = [
+                item.rstrip("\r\n") + "\n" for item in fobj
+                if item.strip() and not item.startswith(installer)
+            ]
             items.append(installer + "sha256=Hg_Q6w_I4zpFfb6C24LQdd4oTAMHJZDk9gtuV2yOgkw,16\n")
 
         with open(record, "w", encoding="utf-8", newline="\n") as fobj:
@@ -429,6 +433,8 @@ class DistInfoDir:
             entries = []
             for line in fobj:
                 line = line.strip()
+                if not line:
+                    continue
                 elements = line.split(",")
                 if len(elements) != 3:
                     raise ValueError("Invalid record entry: {}".format(line))
@@ -491,7 +497,7 @@ class DistInfoDir:
                     break
                 path_seg = _trim_segments(path_seg, num_levels)
 
-        return sorted(paths[0])
+        return sorted(paths.get(0, ()))
 
     def write_record(self, package_dirs, package_files):
         """

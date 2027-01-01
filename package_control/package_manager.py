@@ -1006,7 +1006,7 @@ class PackageManager:
             Files not to extract.
 
         :return:
-            A bool indication if the install should be retried
+            ``True``, if all files were extracted, ``False`` otherwise.
         """
 
         is_win = os.name == 'nt'
@@ -1033,10 +1033,9 @@ class PackageManager:
             # If there was only a single directory in the package, we remove
             # that folder name from the paths as we extract entries
             dest = os.path.join(dest_dir, os.path.normpath(source[len(src_dir):]))
-            parent = os.path.dirname(dest)
-            os.makedirs(parent, exist_ok=True)
 
             try:
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
                 with zf.open(info) as fsrc, open(dest, 'wb') as fdst:
                     shutil.copyfileobj(fsrc, fdst)
 
@@ -1046,23 +1045,15 @@ class PackageManager:
                     os.chmod(dest, os.stat(dest).st_mode | S_IXUSR)
 
             except OSError as e:
-                if e.errno == 5 or e.errno == 13:  # permission denied
-                    console_write(
-                        '''
-                        Unable to extract file "%s" from archive for "%s": %s
-                        ''',
-                        (source, name, e)
-                    )
-                    return True
-
                 console_write(
                     '''
-                    Skipping file "%s" from archive for "%s" due to IO error: %s
+                    Unable to extract file "%s" from archive for "%s": %s
                     ''',
                     (source, name, e)
                 )
+                return False
 
-        return False
+        return True
 
     def install_libraries(self, libraries, fail_early=True):
         """
@@ -1199,8 +1190,7 @@ class PackageManager:
             if self._has_conflicting_files(lib.name, library_zip):
                 return False
 
-            should_retry = self._extract_zip(lib.name, library_zip, common_folder, tmp_library_dir)
-            if should_retry:
+            if not self._extract_zip(lib.name, library_zip, common_folder, tmp_library_dir):
                 return False
 
             # search '<name>-<version>.dist-info/RECORD' directory in archive
@@ -1261,6 +1251,9 @@ class PackageManager:
                         (lib.name, lib.python_version, e)
                     )
                     return False
+
+            # raises, if "RECORD" of the new version is broken, before removing the old one
+            temp_did.top_level_paths()
 
             if is_upgrade:
                 try:
@@ -1548,20 +1541,6 @@ class PackageManager:
         except FileNotFoundError:
             pass
 
-        if package_name != old_package_name:
-            try:
-                renamed = self.rename_package(old_package_name, package_name)
-            except OSError as e:
-                console_write(
-                    '''
-                    Unable to rename package "%s" to "%s": %s
-                    ''',
-                    (old_package_name, package_name, e)
-                )
-                renamed = False
-            if not renamed:
-                return False
-
         # Create and add package-metadata.json to downloaded package file.
         now = time.time()
         metadata = {
@@ -1590,114 +1569,12 @@ class PackageManager:
             common_folder + "package-metadata.json",
         ]
 
-        # If we determined it should be unpacked, we extract directly
-        # into the Packages/{package_name}/ folder
-        if unpack:
-            # Make sure not to overwrite existing hidden packages or package overrides
-            #
-            # A hidden unpacked package is expected to have been created locally,
-            # either manually by user or dynamically by a plugin.
-            #
-            # It may serve as:
-            # a) override for a *.sublime-package file.
-            # b) invisible helper package, which can't be enabled/disabled/removed
-            #    by user via API/GUI (if no corresponding *.sublime-package file exists)
-            if regular_file_exists(package_name, '.hidden-sublime-package'):
-                console_write(
-                    '''
-                    Failed to %s %s -
-                    Overwriting existing hidden package not allowed.
-                    ''',
-                    ('upgrade' if is_upgrade else 'install', package_name)
-                )
-                return False
+        new_package_file = package_file + '-tmp'
 
-            backup_result = self.move_package_dir_to_backup(package_name)
-            if backup_result is False:
-                return False
-
-            # If the old package directory could not be removed completely,
-            # don't extract over its leftovers, but defer to next start.
-            should_retry = backup_result is None or self._extract_zip(
-                package_name,
-                package_zip,
-                common_folder,
-                package_dir,
-                ignored_files,
-            )
-
-            # If upgrading failed, queue the package to upgrade upon next start
-            if should_retry:
-                # No need to handle symlink at this stage it was already removed
-                # and we are not working with symlink here any more.
-                clear_directory(package_dir)
-
-                reinstall_file = os.path.join(package_dir, 'package-control.reinstall')
-                create_empty_file(reinstall_file)
-
-                if is_upgrade:
-                    self._defer_upgrade(old_package_name, package_name, old_metadata)
-
-                console_write(
-                    '''
-                    Failed to upgrade %s -
-                    deferring until next start
-                    ''',
-                    package_name
-                )
-                return None
-
-            package_metadata_file = os.path.join(package_dir, 'package-metadata.json')
-            with open(package_metadata_file, 'w', encoding='utf-8') as fp:
-                json.dump(metadata, fp)
-
-            # Create .python-version file to opt-in to certain plugin_host.
-            # It enables unmaintained packages/plugins to be opted-in to newer python version
-            # via upstream release information or via local settings.
-            if python_version != '3.3' and not have_python_version_file:
-                try:
-                    python_version_file = os.path.join(package_dir, '.python-version')
-                    with open(python_version_file, 'x') as fobj:
-                        fobj.write(python_version)
-                except FileExistsError:
-                    pass
-
-            # If we extracted directly into the Packages/{package_name}/
-            # we probably need to remove an old Installed Packages/{package_name].sublime-package
-            try:
-                os.remove(package_file)
-            except FileNotFoundError:
-                pass
-            except OSError as e:
-                console_write(
-                    '''
-                    Unable to remove "%s" after upgrade to unpacked package: %s
-                    ''',
-                    (package_filename, e)
-                )
-
-        else:
-            # If we already have a package-metadata.json file in
-            # Packages/{package_name}/, but the package no longer contains
-            # a .no-sublime-package file, then we want to clear the unpacked
-            # dir and install as a .sublime-package file. Since we are only
-            # clearing if a package-metadata.json file exists, we should never
-            # accidentally delete user's customizations. However, we still
-            # create a backup just in case.
-            #
-            # Note: move_package_dir_to_backup() already moves (and therefore removes)
-            #       loosen package directory.
-            if regular_file_exists(package_name, 'package-metadata.json'):
-                backup_result = self.move_package_dir_to_backup(package_name)
-                if backup_result is False:
-                    return False
-                if backup_result is None:
-                    # remove leftovers of the unpacked package on next start
-                    create_empty_file(os.path.join(package_dir, 'package-control.cleanup'))
-
-            # write archive to disk as new zipfile, to ensure modified metadata is updated
-            new_package_file = package_file + '-tmp'
-            try:
+        try:
+            # Write the new archive completely, before anything installed is touched.
+            if not unpack:
+                # write archive to disk as new zipfile, to ensure modified metadata is updated
                 with zipfile.ZipFile(new_package_file, 'w', zipfile.ZIP_DEFLATED) as pkg:
                     if python_version != '3.3' and not have_python_version_file:
                         pkg.writestr('.python-version', python_version)
@@ -1714,31 +1591,155 @@ class PackageManager:
                                 zipfile.ZIP_STORED if zipinfo.file_size < 512 else None
                             )
 
+            if package_name != old_package_name:
+                try:
+                    renamed = self.rename_package(old_package_name, package_name)
+                except OSError as e:
+                    console_write(
+                        '''
+                        Unable to rename package "%s" to "%s": %s
+                        ''',
+                        (old_package_name, package_name, e)
+                    )
+                    renamed = False
+                if not renamed:
+                    return False
+                self._record_rename(old_package_name, package_name)
+
+            if unpack:
+                # Make sure not to overwrite existing hidden packages or package overrides
+                #
+                # A hidden unpacked package is expected to have been created locally,
+                # either manually by user or dynamically by a plugin.
+                #
+                # It may serve as:
+                # a) override for a *.sublime-package file.
+                # b) invisible helper package, which can't be enabled/disabled/removed
+                #    by user via API/GUI (if no corresponding *.sublime-package file exists)
+                if regular_file_exists(package_name, '.hidden-sublime-package'):
+                    console_write(
+                        '''
+                        Failed to %s %s -
+                        Overwriting existing hidden package not allowed.
+                        ''',
+                        ('upgrade' if is_upgrade else 'install', package_name)
+                    )
+                    return False
+
+                # symlinked directories are only unlinked
+                has_backup = os.path.isdir(package_dir) and not is_symlink(package_dir)
+
+                backup_result = self.move_package_dir_to_backup(package_name)
+                if backup_result is False:
+                    return False
+
+                # If the old package directory could not be removed completely, don't
+                # mix the new version with its leftovers, but defer to next start.
+                if backup_result is None:
+                    # No need to handle symlink at this stage it was already removed
+                    # and we are not working with symlink here any more.
+                    clear_directory(package_dir)
+
+                    reinstall_file = os.path.join(package_dir, 'package-control.reinstall')
+                    create_empty_file(reinstall_file)
+
+                    if is_upgrade:
+                        self._defer_upgrade(old_package_name, package_name, old_metadata)
+
+                    console_write(
+                        '''
+                        Failed to upgrade %s -
+                        deferring until next start
+                        ''',
+                        package_name
+                    )
+                    return None
+
+                installed = False
+                try:
+                    if self._extract_zip(package_name, package_zip, common_folder, package_dir, ignored_files):
+                        package_metadata_file = os.path.join(package_dir, 'package-metadata.json')
+                        with open(package_metadata_file, 'w', encoding='utf-8') as fp:
+                            json.dump(metadata, fp)
+
+                        # Create .python-version file to opt-in to certain plugin_host.
+                        # It enables unmaintained packages/plugins to be opted-in to newer python version
+                        # via upstream release information or via local settings.
+                        if python_version != '3.3' and not have_python_version_file:
+                            try:
+                                python_version_file = os.path.join(package_dir, '.python-version')
+                                with open(python_version_file, 'x') as fobj:
+                                    fobj.write(python_version)
+                            except FileExistsError:
+                                pass
+
+                        installed = True
+
+                finally:
+                    # never leave an incomplete package behind
+                    if not installed:
+                        self._restore_package_dir(package_name, has_backup)
+
+                if not installed:
+                    return False
+
+                # If we extracted directly into the Packages/{package_name}/
+                # we probably need to remove an old Installed Packages/{package_name].sublime-package
+                try:
+                    os.remove(package_file)
+                except FileNotFoundError:
+                    pass
+                except OSError as e:
+                    console_write(
+                        '''
+                        Unable to remove "%s" after upgrade to unpacked package: %s
+                        ''',
+                        (package_filename, e)
+                    )
+
+            else:
+                # If we already have a package-metadata.json file in
+                # Packages/{package_name}/, but the package no longer contains
+                # a .no-sublime-package file, then we want to clear the unpacked
+                # dir and install as a .sublime-package file. Since we are only
+                # clearing if a package-metadata.json file exists, we should never
+                # accidentally delete user's customizations. However, we still
+                # create a backup just in case.
+                #
+                # Note: move_package_dir_to_backup() already moves (and therefore removes)
+                #       loosen package directory.
+                if regular_file_exists(package_name, 'package-metadata.json'):
+                    backup_result = self.move_package_dir_to_backup(package_name)
+                    if backup_result is False:
+                        return False
+                    if backup_result is None:
+                        # remove leftovers of the unpacked package on next start
+                        create_empty_file(os.path.join(package_dir, 'package-control.cleanup'))
+
                 # replace possibly existing <name>.sublime-package with <name>.sublime-package-tmp
                 replaced = self._replace_package_file(new_package_file, package_file)
+                if replaced is False:
+                    return False
 
-            finally:
-                # never leave an incomplete or obsolete archive behind
-                self._discard_file(new_package_file)
+                if replaced is None:
+                    # Must be listed, to not be removed as orphaned package at next start.
+                    self.update_installed_packages(
+                        add=package_name,
+                        remove=old_package_name if package_name != old_package_name else None,
+                        persist=False
+                    )
+                    console_write(
+                        '''
+                        Failed to %s %s -
+                        deferring until next start
+                        ''',
+                        ('upgrade' if is_upgrade else 'install', package_name)
+                    )
+                    return None
 
-            if replaced is False:
-                return False
-
-            if replaced is None:
-                # Must be listed, to not be removed as orphaned package at next start.
-                self.update_installed_packages(
-                    add=package_name,
-                    remove=old_package_name if package_name != old_package_name else None,
-                    persist=False
-                )
-                console_write(
-                    '''
-                    Failed to %s %s -
-                    deferring until next start
-                    ''',
-                    ('upgrade' if is_upgrade else 'install', package_name)
-                )
-                return None
+        finally:
+            # never leave an incomplete or obsolete archive behind
+            self._discard_file(new_package_file)
 
         # a previously deferred upgrade is obsolete now
         self._discard_file(package_file + '-new')
@@ -1851,6 +1852,59 @@ class PackageManager:
                 os.rename(path, os.path.join(trash_dir, name))
             except OSError as e:
                 console_write('Unable to remove "%s": %s', (path, e))
+
+    def _record_rename(self, old_package_name, package_name):
+        """
+        Refer to a renamed package by its new name, even if upgrading it fails
+        afterwards. Otherwise it was removed as orphaned package or turned into an
+        unmanaged one at next start.
+
+        :param old_package_name:
+            The previous name of the package
+
+        :param package_name:
+            The new name of the package
+        """
+
+        if regular_file_exists(package_name, 'package-metadata.json'):
+            metadata = self.get_metadata(package_name)
+            if metadata:
+                metadata['name'] = package_name
+                metadata_file = os.path.join(get_package_dir(package_name), 'package-metadata.json')
+                try:
+                    with open(metadata_file, 'w', encoding='utf-8') as fp:
+                        json.dump(metadata, fp)
+                except OSError as e:
+                    console_write('Unable to keep metadata of package "%s": %s', (package_name, e))
+
+        self.update_installed_packages(add=package_name, remove=old_package_name)
+
+    def _restore_package_dir(self, package_name, has_backup):
+        """
+        Remove an incompletely extracted package directory and move back the
+        installed version, if there was one
+
+        :param package_name:
+            The name of the package
+
+        :param has_backup:
+            Whether a directory has been moved to backup before extracting
+        """
+
+        package_dir = get_package_dir(package_name)
+        delete_directory(package_dir)
+        if not has_backup:
+            return
+
+        backup_dir = self._package_backup_dir(package_name)
+        try:
+            try:
+                os.rename(backup_dir, package_dir)
+            except OSError:
+                # the backup had to be copied, e.g. as "Packages" is on another file system
+                shutil.copytree(backup_dir, package_dir)
+        except OSError as e:
+            console_write('Unable to restore package "%s" from "%s": %s', (package_name, backup_dir, e))
 
     def _defer_upgrade(self, old_package_name, package_name, old_metadata):
         """
@@ -2139,6 +2193,16 @@ class PackageManager:
 
         return result
 
+    def _package_backup_dir(self, package_name):
+        """
+        :return:
+            The path a package directory is moved to as backup
+        """
+
+        return os.path.join(
+            sys_path.data_path(), 'Backup', self.session_time.strftime('%Y%m%d%H%M%S'), package_name
+        )
+
     def move_package_dir_to_backup(self, package_name):
         """
         Does a full backup of the Packages/{package}/ dir to Backup/
@@ -2157,10 +2221,8 @@ class PackageManager:
         if not os.path.exists(package_dir):
             return True
 
-        backup_dir = os.path.join(
-            sys_path.data_path(), 'Backup', self.session_time.strftime('%Y%m%d%H%M%S')
-        )
-        package_backup_dir = os.path.join(backup_dir, package_name)
+        package_backup_dir = self._package_backup_dir(package_name)
+        backup_dir = os.path.dirname(package_backup_dir)
 
         try:
             # Target directory is in genral not expected to exist, but remove
