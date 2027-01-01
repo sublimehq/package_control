@@ -258,19 +258,30 @@ class PackageRegistry:
 
         # determine renamed packages
         renamed_packages = {}
-        for package in supported_packages.values():
-            if "previous_names" not in package:
-                continue
+        # A failed source may be the one publishing a package of a previous name,
+        # so nothing is renamed, unless all names are known.
+        if not failed_sources:
+            # claims of sources with higher priority overwrite those of lower ones
+            for provider in providers:
+                for package in sorted(provider.package_records(), key=lambda pkg: pkg["name"]):
+                    # ignore records, which are not used
+                    if supported_packages.get(package["name"]) is not package:
+                        continue
 
-            previous_names = package["previous_names"]
-            if not isinstance(previous_names, list):
-                previous_names = [previous_names]
+                    previous_names = package.get("previous_names", [])
+                    if not isinstance(previous_names, list):
+                        previous_names = [previous_names]
 
-            for previous_name in previous_names:
-                # Ignore names of packages, which are still published by any source,
-                # as otherwise any other package could take over their installations.
-                if previous_name not in packages and previous_name not in broken_packages:
-                    renamed_packages[previous_name] = package["name"]
+                    for previous_name in previous_names:
+                        # Ignore names of packages, which are still published by any source,
+                        # as otherwise any other package could take over their installations.
+                        # Package Control must never be replaced, even if no source lists it.
+                        if (
+                            previous_name not in packages
+                            and previous_name not in broken_packages
+                            and previous_name.casefold() != "package control"
+                        ):
+                            renamed_packages[previous_name] = package["name"]
 
         # print stats to console
         if debug:
