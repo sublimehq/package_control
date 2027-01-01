@@ -299,10 +299,6 @@ class AutomaticUpgrader:
         if last_attempt is not None and now - last_attempt < frequency * 60 * 60:
             return False
 
-        # checks while ST was running must not delay upgrading at its next start
-        if self.at_start and self.manager.settings.get('auto_upgrade') == STARTUP:
-            return True
-
         if self.last_version not in (0, self.current_version):
             return True
 
@@ -311,7 +307,11 @@ class AutomaticUpgrader:
 
         # The last run may have installed updates or failed to find any, because
         # of being offline. Without a list to restore, a search is required.
-        return not self.notification.is_known() and upgrade_mode(self.manager.settings, self.at_start) == NOTIFY
+        # Not so in "startup" mode, whose last run is always an upgrade.
+        if self.manager.settings.get('auto_upgrade') == STARTUP:
+            return False
+
+        return not self.notification.is_known() and upgrade_mode(self.manager.settings) == NOTIFY
 
     def report_skipped(self):
         last_run = datetime.datetime.fromtimestamp(self.last_run)
@@ -323,7 +323,7 @@ class AutomaticUpgrader:
             ''',
             (last_run.strftime(date_format), next_run.strftime(date_format))
         )
-        if isinstance(self.strategy(), NotifyUpdates):
+        if upgrade_mode(self.manager.settings) == NOTIFY:
             self.notification.restore(
                 self.manager.list_packages(),
                 {lib.name for lib in self.manager.list_libraries()}
@@ -376,7 +376,10 @@ class AutomaticUpgrader:
         self.updated_package_control = strategy.updated_package_control
 
         if completed:
-            self.save_last_run()
+            # In "startup" mode the last run limits upgrading at start of ST, which
+            # checks, repeated while it is running, must not delay.
+            if self.manager.settings.get('auto_upgrade') != STARTUP or isinstance(strategy, InstallUpdates):
+                self.save_last_run()
         elif self.is_offline():
             # try again with next check, rather than after a whole interval
             self.attempted = None

@@ -507,7 +507,7 @@ class AutomaticUpgraderTests(NotificationTestCase):
             self.assertEqual(restored, self.status is not None)
             self.assertEqual(restored, stdout.write.called)
 
-    def startup_upgrader(self, next_run=4102444800, updated_package_control=False):
+    def startup_upgrader(self, next_run=0, updated_package_control=False):
         """
         An upgrader in "startup" mode, which records the strategies being run
         """
@@ -527,21 +527,50 @@ class AutomaticUpgraderTests(NotificationTestCase):
             self.addCleanup(patcher.stop)
         return upgrader
 
-    def test_startup_mode_installs_at_start_even_if_not_due(self):
+    def test_startup_mode_installs_at_start(self):
         upgrader = self.startup_upgrader()
         upgrader.run()
         self.assertEqual([InstallUpdates], upgrader.runs)
 
+    def test_startup_mode_does_not_query_servers_after_recent_upgrade(self):
+        # pending updates are unknown after upgrading
+        for periodic in (False, True):
+            upgrader = self.startup_upgrader(next_run=4102444800)
+            with mock.patch("sys.stdout"):
+                upgrader.run(periodic=periodic)
+            self.assertEqual([], upgrader.runs, periodic)
+
+    def test_startup_mode_restores_notification_of_skipped_start(self):
+        self.notification.publish(["a"])
+        self.view.status.clear()
+        with mock.patch("sys.stdout"):
+            self.startup_upgrader(next_run=4102444800).run()
+        self.assertEqual("1 package update available", self.status)
+
+    def test_startup_mode_records_upgrades_only(self):
+        for mode, at_start, recorded in (
+            ("startup", True, True),
+            # checks must not delay upgrading at next start
+            ("startup", False, False),
+            # but are limited across restarts, if nothing is ever upgraded
+            ("notify", False, True),
+            ("install", False, True),
+        ):
+            upgrader = self.upgrader({"auto_upgrade": mode})
+            upgrader.at_start = at_start
+            upgrader.upgrade_packages()
+            self.assertEqual(recorded, upgrader.save_last_run.called, (mode, at_start))
+
     def test_startup_mode_only_notifies_while_running(self):
         self.startup_upgrader().run()
-        upgrader = self.startup_upgrader(next_run=0)
+        upgrader = self.startup_upgrader()
         upgrader.run(periodic=True)
         self.assertEqual([NotifyUpdates], upgrader.runs)
 
     def test_startup_mode_does_not_install_after_reload(self):
         # e.g. Package Control was upgraded manually, while ST is running
         self.startup_upgrader().run()
-        upgrader = self.startup_upgrader(next_run=0)
+        upgrader = self.startup_upgrader()
         upgrader.run()
         self.assertEqual([NotifyUpdates], upgrader.runs)
 
@@ -560,13 +589,13 @@ class AutomaticUpgraderTests(NotificationTestCase):
         upgrader.upgrade_packages = fail
         with self.assertRaises(RuntimeError):
             upgrader.run()
-        upgrader = self.startup_upgrader(next_run=0)
+        upgrader = self.startup_upgrader()
         upgrader.run(periodic=True)
         self.assertEqual([NotifyUpdates], upgrader.runs)
 
     def test_changing_mode_while_running_does_not_install(self):
         self.upgrader({"auto_upgrade": False}).run()
-        upgrader = self.startup_upgrader(next_run=0)
+        upgrader = self.startup_upgrader()
         upgrader.run()
         self.assertEqual([NotifyUpdates], upgrader.runs)
 
