@@ -179,6 +179,7 @@ class RepositoryProviderTests(unittest.TestCase):
                         "author": "wbond",
                         "description": "Python bz2 module",
                         "issues": "https://github.com/wbond/package_control/issues",
+                        "homepage": None,
                         "source": TEST_REPOSITORY_URI + "repository-3.0.0-explicit.json",
                         "releases": [
                             {
@@ -196,6 +197,7 @@ class RepositoryProviderTests(unittest.TestCase):
                         "description": "Python _ssl module for Linux",
                         "author": "wbond",
                         "issues": "https://github.com/wbond/package_control/issues",
+                        "homepage": None,
                         "source": TEST_REPOSITORY_URI + "repository-3.0.0-explicit.json",
                         "releases": [
                             {
@@ -214,6 +216,7 @@ class RepositoryProviderTests(unittest.TestCase):
                         "description": "Python _ssl module for Sublime Text 2 on Windows",
                         "author": "wbond",
                         "issues": "https://github.com/wbond/package_control/issues",
+                        "homepage": None,
                         "source": TEST_REPOSITORY_URI + "repository-3.0.0-explicit.json",
                         "releases": [
                             {
@@ -238,6 +241,7 @@ class RepositoryProviderTests(unittest.TestCase):
                         "author": "wbond",
                         "description": "Python bz2 module",
                         "issues": "https://github.com/wbond/package_control/issues",
+                        "homepage": None,
                         "source": TEST_REPOSITORY_URI + "repository-4.0.0-explicit.json",
                         "releases": [
                             {
@@ -255,6 +259,7 @@ class RepositoryProviderTests(unittest.TestCase):
                         "description": "Python _ssl module for Linux",
                         "author": "wbond",
                         "issues": "https://github.com/wbond/package_control/issues",
+                        "homepage": None,
                         "source": TEST_REPOSITORY_URI + "repository-4.0.0-explicit.json",
                         "releases": [
                             {
@@ -273,6 +278,7 @@ class RepositoryProviderTests(unittest.TestCase):
                         "description": "Python _ssl module for Sublime Text 2 on Windows",
                         "author": "wbond",
                         "issues": "https://github.com/wbond/package_control/issues",
+                        "homepage": None,
                         "source": TEST_REPOSITORY_URI + "repository-4.0.0-explicit.json",
                         "releases": [
                             {

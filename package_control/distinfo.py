@@ -209,10 +209,11 @@ class DistInfoDir:
         output = "Metadata-Version: 2.1\n"
         output += "Name: {}\n".format(name)
         output += "Version: {}\n".format(version)
+        # values of repositories must not add lines, which would be read as keys
         if isinstance(desc, str):
-            output += "Summary: {}\n".format(desc.replace("\n", " "))
+            output += "Summary: {}\n".format(" ".join(desc.splitlines()))
         if isinstance(homepage, str):
-            output += "Home-page: {}\n".format(homepage)
+            output += "Home-page: {}\n".format(" ".join(homepage.splitlines()))
 
         return output
 

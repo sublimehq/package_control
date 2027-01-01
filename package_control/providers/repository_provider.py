@@ -16,6 +16,7 @@ library_template = {
     "description": None,
     "author": None,
     "issues": None,
+    "homepage": None,
     "releases": [],
     "source": None,
 }
@@ -217,6 +218,12 @@ class RepositoryProvider(BaseProvider):
         # Allow repositories to include other repositories, recursively
         repo_providers = []
         for include_url in reversed(content["includes"]):
+            if not isinstance(include_url, str):
+                self.failed_sources[str(include_url)] = ProviderException(
+                    '{!r} in "includes" of {} is not a URL.'.format(include_url, self.url)
+                )
+                continue
+
             if self._is_forbidden_url(include_url):
                 self.failed_sources[include_url] = ProviderException(
                     "{} is a local file referenced by a remote repository.".format(include_url)
@@ -226,7 +233,7 @@ class RepositoryProvider(BaseProvider):
             try:
                 url = update_url(resolve_url(self.url, include_url), False)
             except Exception as exc:
-                self.failed_sources[str(include_url)] = exc
+                self.failed_sources[include_url] = exc
                 continue
             repo_provider = RepositoryProvider(url, self.settings)
             if repo_provider:
