@@ -14,17 +14,23 @@ class UpgradeAllPackagesCommand(sublime_plugin.ApplicationCommand):
     upgradable.
 
     ```py
-    sublime.run_command("upgrade_all_packages", {"unattended": False})
+    sublime.run_command(
+        "upgrade_all_packages",
+        {
+            "unattended": False,  # if True, suppress error dialogs
+            "skip_min_age": False  # if True, ignore "min_release_age"
+        }
+    )
     ```
     """
 
-    def run(self, unattended=False):
+    def run(self, unattended=False, skip_min_age=False):
 
         def worker():
             message = 'Searching updates...'
             with ActivityIndicator(message) as progress:
                 console_write(message)
-                upgrader = PackageTaskRunner()
+                upgrader = PackageTaskRunner(skip_min_age=skip_min_age)
                 upgrader.upgrade_packages(None, None, unattended, progress)
 
         threading.Thread(target=worker).start()

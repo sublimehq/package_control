@@ -134,11 +134,12 @@ class PendingPackagesTests(CleanupTestCase):
             ('3.0.0', '2.1.0', [release('3.0.0', FRESH), release('2.0.0', OLD)]),
             # something needs to be installed
             ('3.0.0', '1.0.0', [release('3.0.0', FRESH)]),
-            # new installations are not restricted
-            ('3.0.0', None, [release('3.0.0', FRESH), release('2.0.0', OLD)]),
+            # new installations prefer old enough releases, too
+            ('2.0.0', None, [release('3.0.0', FRESH), release('2.0.0', OLD)]),
+            ('3.0.0', None, [release('3.0.0', FRESH)]),
         ):
             self.add_unpacked('a', {'package-control.reinstall': ''}, version=version)
-            cleanup = self.cleanup(auto_upgrade_min_age=36)
+            cleanup = self.cleanup(min_release_age=36)
             cleanup.manager.registry.packages['a'] = package('a', *releases)
             for info in releases:
                 self.downloads[info['url']] = archive({'new.py': ''})
@@ -221,6 +222,26 @@ class MigrateIncompatiblePackagesTests(CleanupTestCase):
         self.assertNotIn('new.py', self.read_packed('compatible'))
         self.assertEqual([], self.preferences['ignored_packages'])
         self.assertIn('unavailable', self.show_message.call_args[0][0])
+
+    def test_migration_prefers_mature_releases(self):
+        for expected, releases in (
+            ('2.0.0', [release('3.0.0', FRESH), release('2.0.0', OLD)]),
+            # a release of the installed version may be built for the current ST
+            ('1.0.0', [release('3.0.0', FRESH), release('1.0.0', OLD)]),
+            # don't downgrade
+            ('3.0.0', [release('3.0.0', FRESH), release('0.9.0', OLD)]),
+            # something needs to be installed
+            ('3.0.0', [release('3.0.0', FRESH)]),
+        ):
+            self.add_packed('outdated', {'package-metadata.json': json.dumps({
+                'name': 'outdated', 'version': '1.0.0', 'sublime_text': '<3000', 'platforms': ['*'],
+            })})
+            cleanup = self.cleanup(min_release_age=36)
+            cleanup.manager.registry.packages['outdated'] = package('outdated', *releases)
+            for info in releases:
+                self.downloads[info['url']] = archive({'new.py': ''})
+            cleanup.migrate_incompatible_packages({'outdated'})
+            self.assertEqual(expected, cleanup.manager.get_version('outdated'))
 
     def test_failure_does_not_affect_other_packages(self):
         cleanup = self.cleanup('outdated', 'unavailable')

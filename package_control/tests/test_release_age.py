@@ -48,6 +48,6 @@ class ReleaseAgePolicyTests(unittest.TestCase):
 
     def test_from_settings(self):
         self.assertEqual(0, ReleaseAgePolicy.from_settings({}).min_age_hours)
-        self.assertEqual(48, ReleaseAgePolicy.from_settings({"auto_upgrade_min_age": "48"}).min_age_hours)
-        self.assertEqual(0, ReleaseAgePolicy.from_settings({"auto_upgrade_min_age": -1}).min_age_hours)
-        self.assertEqual(0, ReleaseAgePolicy.from_settings({"auto_upgrade_min_age": "2d"}).min_age_hours)
+        self.assertEqual(48, ReleaseAgePolicy.from_settings({"min_release_age": "48"}).min_age_hours)
+        self.assertEqual(0, ReleaseAgePolicy.from_settings({"min_release_age": -1}).min_age_hours)
+        self.assertEqual(0, ReleaseAgePolicy.from_settings({"min_release_age": "2d"}).min_age_hours)

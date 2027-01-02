@@ -22,20 +22,21 @@ class UpgradePackagesCommand(sublime_plugin.ApplicationCommand):
         "upgrade_packages",
         {
             "packages": ["Package 1", "Package 2"],
-            "unattended": False  # if True, suppress error dialogs
+            "unattended": False,  # if True, suppress error dialogs
+            "skip_min_age": False  # if True, ignore "min_release_age"
         }
     )
     ```
     """
 
-    def run(self, packages=None, unattended=False):
+    def run(self, packages=None, unattended=False, skip_min_age=False):
         if isinstance(packages, list):
 
             def worker():
                 message = 'Searching updates...'
                 with ActivityIndicator(message) as progress:
                     console_write(message)
-                    upgrader = PackageTaskRunner()
+                    upgrader = PackageTaskRunner(skip_min_age=skip_min_age)
                     upgrader.upgrade_packages(packages, None, unattended, progress)
 
             threading.Thread(target=worker).start()
@@ -53,7 +54,7 @@ class UpgradePackagesCommand(sublime_plugin.ApplicationCommand):
                 show_error('No package names were entered')
                 return
 
-            self.run(packages, False)
+            self.run(packages, False, skip_min_age)
 
         sublime.active_window().show_input_panel(
             'Packages to upgrade (comma-separated)',

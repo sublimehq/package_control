@@ -13,6 +13,7 @@ from .operation_lock import exclusive, operation_lock
 from .package_disabler import PackageDisabler
 from .package_manager import PackageManager
 from .package_version import PackageVersion, parse_version
+from .release_age import ReleaseAgePolicy
 from .show_error import report_result
 from .update_notification import update_notification
 
@@ -114,8 +115,11 @@ class PackageTaskRunner(PackageDisabler):
     """
 
     operation_lock = operation_lock
+    skip_min_age = False
+    held_back = frozenset()
+    """Names of packages, whose updates are all too recent to be offered"""
 
-    def __init__(self, manager=None, notification=update_notification):
+    def __init__(self, manager=None, notification=update_notification, skip_min_age=False):
         """
         Constructs a new instance.
 
@@ -125,10 +129,17 @@ class PackageTaskRunner(PackageDisabler):
 
         :param notification:
             The ``UpdateNotification`` to inform about upgraded or removed packages.
+
+        :param skip_min_age:
+            Install the latest releases of packages, however recent they are. To be
+            used only, if the user has seen the version or asked for it explicitly.
+            Libraries are only affected, if required by a package, whose release is
+            too recent.
         """
 
         self.manager = manager or PackageManager()
         self.notification = notification
+        self.skip_min_age = skip_min_age
         # packages, whose upgrade is completed at next start
         self.deferred_packages = set()
 
@@ -307,6 +318,8 @@ class PackageTaskRunner(PackageDisabler):
 
         if self.manager.registry.failures:
             message = 'No package updates found, but not all sources could be searched.'
+        if self.held_back:
+            message += ' Held back as too recent: {}.'.format(', '.join(sorted(self.held_back, key=str.lower)))
         if library_message:
             message += ' ' + library_message
 
@@ -517,7 +530,7 @@ class PackageTaskRunner(PackageDisabler):
                     package_names.remove(task.package_name)
 
             required_libraries = self.manager.find_required_libraries()
-            libraries_installed = self.manager.install_libraries(libraries=required_libraries, fail_early=False)
+            libraries_installed = self._install_required_libraries(tasks, required_libraries)
             self.manager.cleanup_libraries(required_libraries=required_libraries)
             self.notification.refresh_libraries(self.manager)
 
@@ -625,7 +638,7 @@ class PackageTaskRunner(PackageDisabler):
                         disable_packages[self.UPGRADE].discard(package)
 
             required_libraries = self.manager.find_required_libraries()
-            libraries_installed = self.manager.install_libraries(libraries=required_libraries, fail_early=False)
+            libraries_installed = self._install_required_libraries(tasks, required_libraries)
             self.manager.cleanup_libraries(required_libraries=required_libraries)
             self.notification.refresh_libraries(self.manager)
 
@@ -648,6 +661,49 @@ class PackageTaskRunner(PackageDisabler):
             self.reenable_packages(disable_packages)
 
         return update_completed
+
+    def _install_required_libraries(self, tasks, required_libraries):
+        """
+        Install or upgrade the libraries required after having installed or upgraded packages
+
+        :return:
+            A boolean indicating if the libraries are properly installed
+        """
+
+        # recent releases of packages may require recent releases of libraries
+        recent = set()
+        if self.skip_min_age:
+            for task in filter(self.is_recent, tasks):
+                recent |= self.manager.get_libraries(task.available_name)
+
+        success = True
+        if recent:
+            recent &= required_libraries
+            required_libraries = required_libraries - recent
+            with self._package_release_policy():
+                success = self.manager.install_libraries(libraries=recent, fail_early=False)
+
+        return self.manager.install_libraries(libraries=required_libraries, fail_early=False) and success
+
+    def is_recent(self, task):
+        """
+        :param task:
+            A ``PackageInstallTask`` object.
+
+        :return:
+            ``True``, if the release of the task is younger than "min_release_age"
+        """
+
+        release = task.available_release
+        return release is not None and not self.manager.release_policy.is_mature(release)
+
+    def _package_release_policy(self):
+        """
+        A context, which applies ``skip_min_age``
+        """
+
+        policy = ReleaseAgePolicy() if self.skip_min_age else self.manager.release_policy
+        return self.manager.restrict_releases(policy)
 
     def drop_obsolete_tasks(self, tasks):
         """
@@ -698,7 +754,8 @@ class PackageTaskRunner(PackageDisabler):
             The result of ``PackageManager.install_package()``
         """
 
-        result = self.manager.install_package(package_name, unattended)
+        with self._package_release_policy():
+            result = self.manager.install_package(package_name, unattended)
         if result is True:
             self.notification.discard({package_name})
         return result
@@ -728,6 +785,11 @@ class PackageTaskRunner(PackageDisabler):
             ignore_packages=ignore_packages
         )
         if tasks is not False:
+            if self.held_back:
+                console_write(
+                    'Holding back updates of packages, until they are old enough: %s',
+                    ', '.join(sorted(self.held_back, key=str.lower))
+                )
             up_to_date = self.notification.pending - ignore_packages
             if packages is not None:
                 up_to_date.intersection_update(packages)
@@ -765,6 +827,7 @@ class PackageTaskRunner(PackageDisabler):
         """
 
         tasks = []
+        self.held_back = set()
 
         available_packages = self.manager.registry.get_package_names()
         if not available_packages:
@@ -807,11 +870,20 @@ class PackageTaskRunner(PackageDisabler):
                 continue
 
             # if a package was renamed, new name is to be used to lookup update info
-            update_info = self.manager.get_package_update(package_name)
+            with self._package_release_policy():
+                update_info = self.manager.get_package_update(package_name)
+            package_version = self.installed_version(package_name)
+            if package_version and self.UPGRADE in actions:
+                latest = self.manager.registry.get_package(package_name)
+                if latest and PackageVersion(latest['releases'][0]['version']) > package_version and (
+                    update_info is None
+                    or PackageVersion(update_info['releases'][0]['version']) <= package_version
+                ):
+                    self.held_back.add(package_name)
+
             if update_info is None:
                 continue
 
-            package_version = self.installed_version(package_name)
             if package_version:
                 version = PackageVersion(update_info['releases'][0]['version'])
                 if version > package_version:
@@ -878,11 +950,18 @@ class PackageTaskRunner(PackageDisabler):
 
             final_line = action + extra
 
+            warning = ''
+            if self.is_recent(task):
+                warning = '\u26a0 less than {} hours old'.format(self.manager.release_policy.min_age_hours)
+
             if USE_QUICK_PANEL_ITEM:
                 description = '<em>{}</em>'.format(html.escape(task.package_description))
 
                 if final_line:
                     final_line = '<em>{}</em>'.format(html.escape(final_line))
+
+                if warning:
+                    final_line += ' <strong>{}</strong>'.format(warning)
 
                 homepage_link = text.html_link(task.package_homepage)
                 if homepage_link:
@@ -904,6 +983,8 @@ class PackageTaskRunner(PackageDisabler):
 
             else:
                 homepage_display = re.sub(r'^https?://', '', task.package_homepage)
+                if warning:
+                    final_line += ' ' + warning
                 if final_line and homepage_display:
                     final_line += ' '
                 final_line += homepage_display

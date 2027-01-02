@@ -19,6 +19,7 @@ from ..downloaders.downloader_exception import DownloaderException
 from ..failures import Failures
 from ..operation_lock import OperationLock
 from ..package_manager import PackageManager
+from ..release_age import ReleaseAgePolicy
 from ..settings import pc_settings_filename, preferences_filename
 from ..sys_path import python_versions
 from ..package_tasks import PackageTaskRunner
@@ -121,6 +122,7 @@ def fake_manager(installed=None, packages=(), libraries=(), settings=None):
     installed = installed or {}
     manager = PackageManager.__new__(PackageManager)
     manager.settings = dict(settings or {})
+    manager.release_policy = ReleaseAgePolicy.from_settings(manager.settings)
     manager.registry = FakeRegistry(packages, libraries)
     manager.download_failures = Failures()
     manager.downloads = []
@@ -360,6 +362,7 @@ class SandboxTestCase(unittest.TestCase):
         manager.session_time = datetime.datetime.now()
         manager.settings = {'print_messages': 'background'}
         manager.settings.update(settings)
+        manager.release_policy = ReleaseAgePolicy.from_settings(manager.settings)
         manager.registry = FakeRegistry(packages, libraries)
         manager.download_failures = Failures()
         return manager

@@ -17,7 +17,8 @@ class InstallPackageCommand(sublime_plugin.ApplicationCommand):
     def run(self):
 
         def show_quick_panel():
-            installer = PackageTaskRunner()
+            # the panel lists the latest releases and marks recent ones
+            installer = PackageTaskRunner(skip_min_age=True)
 
             with ActivityIndicator('Loading packages...') as progress:
                 tasks = installer.create_package_tasks(actions=(installer.INSTALL, installer.OVERWRITE))

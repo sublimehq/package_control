@@ -16,7 +16,8 @@ class UpgradePackageCommand(sublime_plugin.ApplicationCommand):
     def run(self):
 
         def show_quick_panel():
-            upgrader = PackageTaskRunner()
+            # the panel lists the latest releases and marks recent ones
+            upgrader = PackageTaskRunner(skip_min_age=True)
 
             with ActivityIndicator('Searching updates...') as progress:
                 # packages are not found, while being upgraded by another operation
@@ -36,26 +37,30 @@ class UpgradePackageCommand(sublime_plugin.ApplicationCommand):
                 if picked == -1:
                     return
 
-                def worker(tasks):
+                def worker():
                     with ActivityIndicator('Preparing...') as progress:
-                        upgrader.run_upgrade_tasks(tasks, progress)
+                        if picked > 0:
+                            upgrader.run_upgrade_tasks([tasks[picked - 1]], progress)
+                        else:
+                            # upgrading all packages doesn't install recent releases
+                            PackageTaskRunner(upgrader.manager).upgrade_packages(progress=progress)
 
-                threading.Thread(
-                    target=worker,
-                    args=[[tasks[picked - 1]] if picked > 0 else tasks]
-                ).start()
+                threading.Thread(target=worker).start()
 
             items = upgrader.render_quick_panel_items(tasks)
+            description = "Use this command to install all available upgrades."
+            if any(map(upgrader.is_recent, tasks)):
+                description = "Install all available upgrades, except recent releases."
 
             if USE_QUICK_PANEL_ITEM:
                 items.insert(0, sublime.QuickPanelItem(
                     "Upgrade All Packages",
-                    "Use this command to install all available upgrades."
+                    description
                 ))
             else:
                 items.insert(0, [
                     "Upgrade All Packages",
-                    "Use this command to install all available upgrades.",
+                    description,
                     ""
                 ])
 

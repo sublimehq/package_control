@@ -143,7 +143,12 @@ class PackageManager:
     lock = RLock()
 
     release_policy = ReleaseAgePolicy()
-    """Restricts which releases are used to update packages and libraries"""
+    """
+    Restricts which releases are used to update or install packages and libraries.
+
+    Instances apply the "min_release_age" setting, as most operations don't
+    let the user review the versions being installed.
+    """
 
     # Generous limits of archives, to not exhaust memory or disk space
     max_download_size = MAX_DOWNLOAD_SIZE
@@ -164,7 +169,6 @@ class PackageManager:
             'auto_upgrade',
             'auto_upgrade_frequency',
             'auto_upgrade_ignore',
-            'auto_upgrade_min_age',
             'cache_length',
             'channels',
             'debug',
@@ -185,6 +189,7 @@ class PackageManager:
             'install_missing',
             'install_prereleases',
             'max_backup_age',
+            'min_release_age',
             'package_destination',
             'package_name_map',
             'package_profiles',
@@ -219,6 +224,7 @@ class PackageManager:
         self.settings['min_api_calls'] = True
         self.settings['max_releases'] = 1
 
+        self.release_policy = ReleaseAgePolicy.from_settings(self.settings)
         self.registry = PackageRegistry(self.settings)
         # errors, which occurred downloading packages or libraries
         self.download_failures = Failures()
@@ -248,7 +254,7 @@ class PackageManager:
     @contextlib.contextmanager
     def restrict_releases(self, policy):
         """
-        Temporarily apply a ``ReleaseAgePolicy`` to all updates
+        Temporarily apply a different ``ReleaseAgePolicy``
         """
 
         previous = self.release_policy
@@ -1238,15 +1244,19 @@ class PackageManager:
                 )
             return True
 
-        if is_upgrade:
-            release = self.release_policy.newest_mature(candidates)
-            if release is None or not _is_newer_library_release(release, installed_version):
-                console_write(
-                    'Holding back update of library "%s" for Python %s, until it is old enough',
-                    (lib.name, lib.python_version)
-                )
-                return True
-            available_version = _library_version(release['version'])
+        mature_release = self.release_policy.newest_mature(candidates)
+        if is_upgrade and (
+            mature_release is None or not _is_newer_library_release(mature_release, installed_version)
+        ):
+            console_write(
+                'Holding back update of library "%s" for Python %s, until it is old enough',
+                (lib.name, lib.python_version)
+            )
+            return True
+
+        # a missing library is installed, even if there's no old enough release
+        release = mature_release or release
+        available_version = _library_version(release['version'])
 
         lib_path = sys_path.lib_paths()[lib.python_version]
         tmp_dir = sys_path.longpath(tempfile.mkdtemp(''))
@@ -1535,6 +1545,9 @@ class PackageManager:
             if package is None:
                 console_write('Holding back update of package "%s", until it is old enough', old_package_name)
                 return False
+        else:
+            # Prefer an old enough release, but don't fail, if there is none.
+            package = self.get_package_update(package_name) or package
 
         package_name = package["name"]
         if not is_valid_package_name(package_name):

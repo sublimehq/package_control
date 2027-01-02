@@ -108,7 +108,7 @@ class ReleaseResolvingTests(SandboxTestCase):
             'repositories': [REPOSITORY],
             'min_api_calls': True,
             'max_releases': 1,
-            'auto_upgrade_min_age': 36,
+            'min_release_age': 36,
         })
         self.assertEqual('2020-01-02 03:04:05', registry.get_package('a')['releases'][0]['date'])
         self.assertEqual([REPOSITORY, GITHUB_TAGS, GITHUB_API + '/commits/abc'], self.requests)

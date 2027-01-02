@@ -338,29 +338,32 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
 
         return found_packages
 
-    def reinstall_package(self, package_name):
+    def reinstall_package(self, package_name, allow_same_version=False):
         """
-        Complete an installation or upgrade, which was deferred to next start.
+        Replace a package, without the user having asked for a certain release, i.e. complete an
+        upgrade, which was deferred to next start, or migrate an incompatible package.
 
-        More recent releases may have been published since then. As the user didn't ask for them,
-        they need to be old enough, unless there is no other release to upgrade to.
+        The release needs to be old enough, unless there is no other one to replace it with.
 
         :param package_name:
             The name of the package to reinstall
+
+        :param allow_same_version:
+            Whether a release of the installed version is a suitable replacement
 
         :return:
             The result of ``PackageManager.install_package()``
         """
 
-        policy = ReleaseAgePolicy()
+        policy = self.manager.release_policy
 
         replaced_version = self.installed_version(package_name)
         package = self.manager.registry.get_package(package_name)
         if replaced_version and package:
-            min_age_policy = ReleaseAgePolicy.from_settings(self.manager.settings)
-            release = min_age_policy.newest_mature(package['releases'])
-            if release and PackageVersion(release['version']) > replaced_version:
-                policy = min_age_policy
+            release = policy.newest_mature(package['releases'])
+            version = release and PackageVersion(release['version'])
+            if not version or version < replaced_version or (version == replaced_version and not allow_same_version):
+                policy = ReleaseAgePolicy()
 
         with self.manager.restrict_releases(policy):
             return self.install_package(package_name, unattended=True)
@@ -406,7 +409,7 @@ class PackageCleanup(threading.Thread, PackageTaskRunner):
                         try:
                             progress.set_label('Migrating package {}...'.format(package_name))
                             self.manager.download_failures.clear()
-                            result = self.install_package(package_name, unattended=True)
+                            result = self.reinstall_package(package_name, allow_same_version=True)
                             if result is True:
                                 num_success += 1
 
