@@ -1,0 +1,67 @@
+Version 4.3.0 Release Notes
+===========================
+
+NEW UPDATE BEHAVIOR
+
+  "auto_upgrade" now defaults to "startup": available package and library
+  updates, including those of Package Control, are installed when ST starts,
+  as before. Updates found while ST is running are only counted in the status
+  bar.
+
+    "startup"             install at start, then only report (default)
+    true or "install"     install updates, also while ST is running
+    "notify"              report updates only
+    false or "disabled"   don't check for updates
+
+  To install reported updates, run "Package Control: Upgrade Package" or
+  "Package Control: Upgrade All Packages" from the command palette.
+
+  Checks are repeated every "auto_upgrade_frequency" hours while ST is running.
+  With "startup", updates are installed at start only if as many hours have
+  elapsed since the last upgrade.
+
+  Releases younger than "min_release_age" (36) hours are held back from
+  automatic upgrades, "Upgrade All Packages", "Advanced Upgrade Packages" and
+  library upgrades. "Install Package" and "Upgrade Package" mark such releases,
+  but let you install them.
+
+  Missing packages and libraries are still installed at start.
+
+BREAKING CHANGES
+
+  - GitHub and GitLab user URLs are no longer supported as repositories.
+  - Downloads via http without "sha256" are rejected, except from local
+    servers and domains listed in "unverified_http_downloads".
+  - "http_basic_auth" credentials are sent via https only, unless the key is
+    "http://domain".
+  - TLS 1.0/1.1 and redirects from https to http are refused.
+  - Python 3.13 (ST 4201-4202) is no longer supported.
+
+NEW
+
+  - Dialogs state which servers couldn't be reached and why.
+  - Upgrade commands update libraries, even if all packages are up to date.
+  - Faster installs and backups, lower memory usage.
+  - zstd compressed responses (ST 4206+), UNC paths on Windows.
+
+SECURITY
+
+  - Quick panel links and git configurations can no longer run commands.
+  - "previous_names" and path traversal can no longer take over packages.
+  - Packages named e.g. "User" can no longer replace user settings.
+  - Credentials are no longer leaked to other hosts, command lines or logs.
+  - Certificate validation and proxy encryption flaws of urllib and oscrypto
+    are closed.
+  - Remote channels and repositories can no longer access local files.
+  - Private package names are no longer sent with usage statistics.
+
+FIXED
+
+  - Failed installs and upgrades no longer leave broken packages or libraries.
+  - Deferred upgrades are completed without downloading again.
+  - Incompatible packages are kept if they can't be migrated while offline.
+  - Updates of git cloned packages are detected. Failed pulls are reported.
+  - Concurrent package operations and deadlocks.
+  - Proxy authentication, timeouts, truncated responses and HTTP cache.
+  - Repositories with more than 100 tags or releases.
+  - Malformed data only affects the concerned package or library.
