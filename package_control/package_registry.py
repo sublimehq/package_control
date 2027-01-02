@@ -14,8 +14,10 @@ from .providers.provider_exception import ProviderException
 from .providers.release_resolver import is_unresolved, resolve_records
 from .selectors import is_compatible_platform, is_compatible_python, is_compatible_version
 
-DEFAULT_CHANNEL = "https://packagecontrol.io/channel_v3.json"
+DEFAULT_CHANNEL = "https://packages.sublimetext.com/channel_v4.json"
+DEFAULT_CHANNEL_ST3 = "https://packages.sublimetext.com/channel_v3.json"
 OLD_DEFAULT_CHANNELS = {
+    "https://packagecontrol.io/channel_v3.json",
     "https://packagecontrol.io/channel.json",
     "https://sublime.wbond.net/channel.json",
     "https://sublime.wbond.net/repositories.json",
@@ -36,6 +38,16 @@ def _is_well_typed(release):
         all(isinstance(release.get(key, ""), str) for key in ("sublime_text", "url", "version"))
         and isinstance(release.get("python_versions", []), (list, str))
     )
+
+
+def default_channel():
+    """
+    :return:
+        The URL of the default channel to fetch, as ST3 doesn't support the
+        scheme of ``DEFAULT_CHANNEL``
+    """
+
+    return DEFAULT_CHANNEL_ST3 if int(sublime.version()) < 4000 else DEFAULT_CHANNEL
 
 
 class PackageRegistry:
@@ -191,6 +203,7 @@ class PackageRegistry:
             )
 
         found_default = False
+        default_url = default_channel()
 
         for url in reversed(self.settings.get("channels", [])):
             url = url.strip()
@@ -199,6 +212,9 @@ class PackageRegistry:
                     continue
                 found_default = True
                 url = DEFAULT_CHANNEL
+
+            if url.lower() == DEFAULT_CHANNEL:
+                url = default_url
 
             provider = channel_provider_for(update_url(url, False), self.settings)
             if provider:
@@ -223,7 +239,7 @@ class PackageRegistry:
         # names, which are publicly known
         default_channel_names = set()
         for provider in providers:
-            if provider.url == DEFAULT_CHANNEL:
+            if provider.url == default_url:
                 for name, pkg in provider.packages.items():
                     default_channel_names.add(name)
                     previous_names = pkg.get("previous_names") or []

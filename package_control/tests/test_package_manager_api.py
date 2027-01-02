@@ -1,6 +1,6 @@
 import json
 
-from ..package_registry import DEFAULT_CHANNEL, PackageRegistry
+from ..package_registry import PackageRegistry, default_channel
 from ..providers import channel_provider, repository_provider
 from ._fakes import OLD, SandboxTestCase, release
 
@@ -54,7 +54,7 @@ class LegacyApiTests(SandboxTestCase):
 
     def test_list_repositories(self):
         self.add(CHANNEL, repositories=['./relative.json', 'https://example.org/packages.json'])
-        self.add(DEFAULT_CHANNEL, repositories=['https://example.org/default.json'])
+        self.add(default_channel(), repositories=['https://example.org/default.json'])
         manager = self.manager(
             channels=[
                 ' ' + CHANNEL,

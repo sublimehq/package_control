@@ -5,7 +5,7 @@ import sublime
 from . import text
 from .console_write import console_write
 
-TROUBLESHOOTING = 'Please see https://packagecontrol.io/docs/troubleshooting for help'
+TROUBLESHOOTING = 'Please see https://packages.sublimetext.com/docs for help'
 
 
 def report_result(message, failures=None, progress=None, dialog=True, error=False, troubleshooting=False):

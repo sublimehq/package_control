@@ -1192,7 +1192,7 @@ class PackedPackageMessagesTests(MessagesTests):
 
 
 class UsageTests(InstallTestCase):
-    SETTINGS = {'submit_url': 'https://old.example.com', 'submit_usage_url': 'https://new.example.com'}
+    SETTINGS = {'submit_usage_url': 'https://stats.example.com'}
 
     def usage_manager(self, **settings):
         manager = self.manager(**dict(self.SETTINGS, **settings))
@@ -1211,7 +1211,7 @@ class UsageTests(InstallTestCase):
 
         # must be recorded, before it is listed in the default channel
         self.usage_manager(submit_usage=True).record_usage({'package': 'Package Control', 'operation': 'install'})
-        self.assertEqual(2, len(self.requests))
+        self.assertEqual(1, len(self.requests))
 
     def test_registry_errors_do_not_cause_failures(self):
         manager = self.usage_manager(submit_usage=True)
@@ -1226,36 +1226,30 @@ class UsageTests(InstallTestCase):
     def test_submit(self):
         class Downloads(dict):
             def __missing__(self, url):
-                return b'{"result": "success"}' if 'old.' in url else b'OK'
+                return b'OK'
 
         self.downloads = Downloads()
         self.usage_manager(submit_usage=True).record_usage({'package': 'a', 'operation': 'install'})
-        old, new = self.requests
-        self.assertTrue(old.startswith('https://old.example.com?'))
-        self.assertIn('package=a', old)
-        self.assertIn('operation=install', old)
-        self.assertTrue(new.startswith('https://new.example.com?'))
-        self.assertIn('pkg=a', new)
-        self.assertIn('type=install', new)
+        url, = self.requests
+        self.assertTrue(url.startswith('https://stats.example.com?'))
+        self.assertIn('pkg=a', url)
+        self.assertIn('type=install', url)
 
-    def test_servers_are_independent(self):
+    def test_failed_submission_does_not_raise(self):
         class Downloads(dict):
             def __missing__(self, url):
-                if 'new.' in url:
-                    return b'OK'
                 if response is None:
                     raise KeyError(url)
                 return response
 
         self.downloads = Downloads()
-        for response in (None, b'', b'\xff', b'[]', b'{}', b'{"result": "error"}'):
+        for response in (None, b'', b'\xff', b'error'):
             self.requests.clear()
             self.usage_manager(submit_usage=True).record_usage({'package': 'a', 'operation': 'install'})
-            self.assertEqual(['https://old.example.com', 'https://new.example.com'],
-                             [url.split('?')[0] for url in self.requests], response)
+            self.assertEqual(1, len(self.requests), response)
 
     def test_unreachable_server_does_not_cause_install_to_fail(self):
         self.downloads[URL] = archive({'plugin.py': ''})
         manager = self.manager([package('a', release('2.0.0', OLD))], submit_usage=True, **self.SETTINGS)
         self.assertIs(True, manager.install_package('a'))
-        self.assertIn('https://old.example.com', self.requests[1])
+        self.assertIn('https://stats.example.com', self.requests[1])

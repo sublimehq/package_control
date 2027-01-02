@@ -8,7 +8,7 @@ from .. import cache, package_registry
 from ..clients import json_api_client
 from ..downloaders.downloader_exception import DownloaderException
 from ..downloaders.rate_limit_exception import RateLimitSkipException
-from ..package_registry import DEFAULT_CHANNEL, PackageRegistry
+from ..package_registry import DEFAULT_CHANNEL, PackageRegistry, default_channel
 from ..providers import channel_provider, repository_provider
 from ._fakes import OLD, PYTHON, SandboxTestCase, archive, fake_runner, release
 
@@ -424,7 +424,7 @@ class RegistrySourcesTests(SandboxTestCase):
 
     def test_public_packages(self):
         self.add_repository(REPOSITORY, package('private'))
-        for url, name in ((DEFAULT_CHANNEL, 'public'), (CHANNEL, 'custom')):
+        for url, name in ((default_channel(), 'public'), (CHANNEL, 'custom')):
             self.downloads[url] = json.dumps({
                 'schema_version': '4.0.0',
                 'repositories': ['https://example.org'],
