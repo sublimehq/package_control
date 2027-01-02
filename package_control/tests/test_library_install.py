@@ -513,7 +513,7 @@ class LibraryUpdatesTests(LibraryTestCase):
     def test_find_library_updates(self):
         manager = self.manager(libraries=self.libraries)
         self.assertEqual({'fresh', 'outdated'}, self.names(manager.find_library_updates()))
-        with manager.restrict_releases(ReleaseAgePolicy.from_settings({'auto_upgrade_min_age': 24})):
+        with manager.restrict_releases(ReleaseAgePolicy.from_settings({'min_release_age': 24})):
             self.assertEqual({'outdated'}, self.names(manager.find_library_updates()))
         self.assertEqual([], self.requests)
 

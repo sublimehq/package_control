@@ -13,7 +13,6 @@ from .activity_indicator import ActivityIndicator
 from .console_write import console_write
 from .package_manager import PackageManager
 from .package_tasks import PackageTaskRunner
-from .release_age import ReleaseAgePolicy
 from .settings import load_list_setting
 from .show_error import show_message
 from .update_notification import update_notification
@@ -221,7 +220,7 @@ class AutomaticUpgrader:
     """
     Automatically checks for updated packages and installs them or informs
     about them. Controlled by the `auto_upgrade`, `auto_upgrade_ignore`,
-    `auto_upgrade_frequency` and `auto_upgrade_min_age` settings.
+    `auto_upgrade_frequency` and `min_release_age` settings.
 
     This class decides when to run, an ``UpdateStrategy`` decides what to do.
     """
@@ -369,9 +368,8 @@ class AutomaticUpgrader:
         version, which is old enough.
         """
 
-        policy = ReleaseAgePolicy.from_settings(self.manager.settings)
         strategy = self.strategy()
-        with ActivityIndicator('Searching updates...') as progress, self.manager.restrict_releases(policy):
+        with ActivityIndicator('Searching updates...') as progress:
             completed = strategy.run(self.create_runner(), progress)
         self.updated_package_control = strategy.updated_package_control
 

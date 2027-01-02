@@ -365,12 +365,11 @@ class AutomaticUpgraderTests(NotificationTestCase):
 
     def test_notify_run_applies_minimum_age(self):
         upgrader = self.upgrader(
-            {"auto_upgrade": "notify", "auto_upgrade_min_age": 24},
+            {"auto_upgrade": "notify", "min_release_age": 24},
             packages=[package("a", release("2.0.0", FRESH))],
         )
         upgrader.run()
         self.assertEqual(set(), PendingUpdates(self.path).load())
-        self.assertEqual(0, upgrader.manager.release_policy.min_age_hours)
         upgrader.save_last_run.assert_called_once_with()
 
     def test_skipped_run_restores_notification(self):

@@ -125,10 +125,22 @@
 	// Packages to not auto upgrade
 	"auto_upgrade_ignore": [],
 
-	// The minimum age in hours a release must have, before the automatic
-	// upgrade installs or reports it as update of a package or library.
-	// Setting this to 0 disables the restriction. Updates, which are run
-	// manually, and new installations are not restricted.
+	// The minimum age in hours a release must have, before it is installed or
+	// reported as update of a package or library. Setting this to 0 disables
+	// the restriction.
+	//
+	// It applies to automatic upgrades, "Upgrade All Packages", "Advanced
+	// Upgrade Packages" and library upgrades. To install more recent releases,
+	// pass "skip_min_age": true to the "upgrade_packages" or
+	// "upgrade_all_packages" command.
+	//
+	// "Install Package" and "Upgrade Package" aren't restricted. They list the
+	// latest releases and mark those, which are too recent. Picking one of them
+	// also installs the latest releases of the libraries it requires.
+	//
+	// Other new installations, such as missing packages or required libraries,
+	// use a more recent release only, if there is no old enough one. The same
+	// applies to migrating incompatible packages.
 	//
 	// Note:
 	//    Age is determined by the release date provided by channels and
@@ -136,7 +148,7 @@
 	//    unreadable dates are considered too young. For tag or branch based
 	//    releases this is the commit date, which authors can choose freely.
 	//    Git and Mercurial repositories are not restricted.
-	"auto_upgrade_min_age": 36,
+	"min_release_age": 36,
 
 	// Timeout for downloading channels, repositories and packages. Doesn't
 	// have an effect on Windows due to a bug in WinINet.

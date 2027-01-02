@@ -344,7 +344,7 @@ class GitHubClient(JSONApiClient):
         # The date of each tag requires another request, which is only made, if it is evaluated.
         skip_dates = (
             self.settings.get('min_api_calls', False)
-            and not self.settings.get('auto_upgrade_min_age')
+            and not self.settings.get('min_release_age')
         )
         max_releases = self.settings.get('max_releases', 0)
         num_releases = 0

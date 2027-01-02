@@ -5,7 +5,7 @@ from datetime import datetime
 
 from .console_write import console_write
 
-SETTING = 'auto_upgrade_min_age'
+SETTING = 'min_release_age'
 
 # Note: datetime.fromisoformat() doesn't exist in python 3.3
 DATE_PATTERN = re.compile(
